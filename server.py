@@ -2,23 +2,28 @@
 """Lightweight SQLite + file-backed API server for Pitch Trainer recordings."""
 
 import base64
+from contextlib import contextmanager
 import json
 import os
 import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 AUDIO_DIR = os.path.join(DATA_DIR, "audio")
 DB_PATH = os.path.join(DATA_DIR, "recordings.db")
-API_PORT = int(os.environ.get("API_PORT", "8096"))
+API_PORT = int(os.environ.get("API_PORT", "8896"))
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+CHUNK_SIZE = 65536
 
 
 def init_storage():
     os.makedirs(AUDIO_DIR, exist_ok=True)
-    with sqlite3.connect(DB_PATH) as conn:
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS recordings (
@@ -34,12 +39,22 @@ def init_storage():
             """
         )
         conn.commit()
+    finally:
+        conn.close()
 
 
+@contextmanager
 def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 class PitchAPIHandler(BaseHTTPRequestHandler):
@@ -69,33 +84,135 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _stream_file(self, file_path, mime_type):
+        file_size = os.path.getsize(file_path)
+        range_header = self.headers.get("Range")
+        start = 0
+        end = file_size - 1
+        is_range = False
+
+        if range_header and range_header.startswith("bytes="):
+            spec = range_header[6:].split(",")[0].strip()
+            start_s, sep, end_s = spec.partition("-")
+            if not sep or (not start_s and not end_s):
+                return self._send_416(file_size)
+            try:
+                if not start_s:
+                    # Suffix byte range: bytes=-N
+                    suffix = int(end_s)
+                    if suffix <= 0 or file_size == 0:
+                        return self._send_416(file_size)
+                    start = max(0, file_size - suffix)
+                    end = file_size - 1
+                else:
+                    start = int(start_s)
+                    end = int(end_s) if end_s else file_size - 1
+            except ValueError:
+                return self._send_416(file_size)
+
+            if start < 0 or end < start or start >= file_size:
+                return self._send_416(file_size)
+            end = min(end, file_size - 1)
+            is_range = True
+
+        length = max(0, end - start + 1)
+        if is_range:
+            self.send_response(206)
+            self._send_cors_headers()
+            self.send_header("Content-Type", mime_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+        else:
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", mime_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(file_size))
+            self.end_headers()
+            length = file_size
+
+        remaining = length
+        try:
+            with open(file_path, "rb") as f:
+                if start:
+                    f.seek(start)
+                while remaining > 0:
+                    chunk = f.read(min(CHUNK_SIZE, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return
+
+    def _send_416(self, file_size):
+        self.send_response(416)
+        self._send_cors_headers()
+        self.send_header("Content-Range", f"bytes */{file_size}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
 
         if path == "/api/health":
             return self._send_json(200, {"status": "ok"})
 
         if path == "/api/recordings":
+            qs = parse_qs(parsed.query)
+            include_frames = qs.get("include_frames", ["0"])[0] in ("1", "true", "yes")
+            cols = (
+                "id, time_str, duration_sec, mime_type, frames_json, stats_json, created_at"
+                if include_frames
+                else "id, time_str, duration_sec, mime_type, stats_json, created_at"
+            )
             with get_conn() as conn:
                 rows = conn.execute(
-                    "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, created_at "
-                    "FROM recordings ORDER BY created_at DESC"
+                    f"SELECT {cols} FROM recordings ORDER BY created_at DESC"
                 ).fetchall()
             items = []
             for row in rows:
-                items.append(
-                    {
-                        "id": row["id"],
-                        "timeStr": row["time_str"],
-                        "durationSec": row["duration_sec"],
-                        "mimeType": row["mime_type"],
-                        "audioUrl": f"/api/recordings/{row['id']}/audio",
-                        "frames": json.loads(row["frames_json"]),
-                        "stats": json.loads(row["stats_json"]),
-                        "createdAt": row["created_at"],
-                    }
-                )
+                item = {
+                    "id": row["id"],
+                    "timeStr": row["time_str"],
+                    "durationSec": row["duration_sec"],
+                    "mimeType": row["mime_type"],
+                    "audioUrl": f"/api/recordings/{row['id']}/audio",
+                    "stats": json.loads(row["stats_json"]),
+                    "createdAt": row["created_at"],
+                }
+                if include_frames:
+                    item["frames"] = json.loads(row["frames_json"])
+                items.append(item)
             return self._send_json(200, {"recordings": items})
+
+        m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})$", path)
+        if m:
+            rec_id = m.group(1)
+            with get_conn() as conn:
+                row = conn.execute(
+                    "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, created_at "
+                    "FROM recordings WHERE id = ?",
+                    (rec_id,),
+                ).fetchone()
+            if not row:
+                return self._send_json(404, {"error": "Recording not found"})
+            return self._send_json(
+                200,
+                {
+                    "id": row["id"],
+                    "timeStr": row["time_str"],
+                    "durationSec": row["duration_sec"],
+                    "mimeType": row["mime_type"],
+                    "audioUrl": f"/api/recordings/{row['id']}/audio",
+                    "frames": json.loads(row["frames_json"]),
+                    "stats": json.loads(row["stats_json"]),
+                    "createdAt": row["created_at"],
+                },
+            )
 
         m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})/audio$", path)
         if m:
@@ -112,45 +229,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             if not os.path.isfile(audio_path):
                 return self._send_json(404, {"error": "Audio file missing"})
 
-            file_size = os.path.getsize(audio_path)
-            range_header = self.headers.get("Range")
-            if range_header and range_header.startswith("bytes="):
-                spec = range_header[6:].split(",")[0].strip()
-                start_s, _, end_s = spec.partition("-")
-                start = int(start_s) if start_s else 0
-                end = int(end_s) if end_s else file_size - 1
-                end = min(end, file_size - 1)
-                if start > end or start >= file_size:
-                    self.send_response(416)
-                    self._send_cors_headers()
-                    self.send_header("Content-Range", f"bytes */{file_size}")
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                length = end - start + 1
-                with open(audio_path, "rb") as f:
-                    f.seek(start)
-                    data = f.read(length)
-                self.send_response(206)
-                self._send_cors_headers()
-                self.send_header("Content-Type", row["mime_type"])
-                self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
-                self.send_header("Content-Length", str(length))
-                self.end_headers()
-                self.wfile.write(data)
-                return
-
-            with open(audio_path, "rb") as f:
-                data = f.read()
-            self.send_response(200)
-            self._send_cors_headers()
-            self.send_header("Content-Type", row["mime_type"])
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return self._stream_file(audio_path, row["mime_type"])
 
         return self._send_json(404, {"error": "Not found"})
 
@@ -159,7 +238,10 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         if path != "/api/recordings":
             return self._send_json(404, {"error": "Not found"})
 
-        content_len = int(self.headers.get("Content-Length", "0"))
+        try:
+            content_len = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._send_json(400, {"error": "Invalid Content-Length"})
         if content_len <= 0 or content_len > 500 * 1024 * 1024:
             return self._send_json(400, {"error": "Invalid payload size"})
 
@@ -169,21 +251,42 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         except Exception:
             return self._send_json(400, {"error": "Invalid JSON"})
 
+        if not isinstance(data, dict):
+            return self._send_json(400, {"error": "Invalid JSON object"})
+
         rec_id = str(data.get("id", "")).strip()
         if not SAFE_ID_RE.match(rec_id):
             return self._send_json(400, {"error": "Invalid recording id"})
 
         audio_b64 = data.get("audioBase64", "")
-        if not audio_b64:
+        if not audio_b64 or not isinstance(audio_b64, str):
             return self._send_json(400, {"error": "Missing audioBase64"})
 
         try:
-            audio_bytes = base64.b64decode(audio_b64)
+            audio_bytes = base64.b64decode(audio_b64, validate=True)
         except Exception:
             return self._send_json(400, {"error": "Invalid base64 audio"})
 
+        try:
+            duration_sec = float(data.get("durationSec", 0))
+            created_at = int(data.get("createdAt", 0))
+        except (TypeError, ValueError):
+            return self._send_json(400, {"error": "Invalid numeric fields"})
+
+        frames = data.get("frames", [])
+        stats = data.get("stats", {})
+        if not isinstance(frames, list) or not isinstance(stats, dict):
+            return self._send_json(400, {"error": "Invalid frames or stats format"})
+
         mime_type = str(data.get("mimeType") or "audio/webm")
-        ext = "ogg" if "ogg" in mime_type else "webm"
+        if "ogg" in mime_type:
+            ext = "ogg"
+        elif "mp4" in mime_type or "m4a" in mime_type:
+            ext = "m4a"
+        elif "wav" in mime_type:
+            ext = "wav"
+        else:
+            ext = "webm"
         filename = f"{rec_id}.{ext}"
         audio_path = os.path.join(AUDIO_DIR, filename)
 
@@ -200,12 +303,12 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                 (
                     rec_id,
                     str(data.get("timeStr", "")),
-                    float(data.get("durationSec", 0)),
+                    duration_sec,
                     mime_type,
                     filename,
-                    json.dumps(data.get("frames", []), ensure_ascii=False),
-                    json.dumps(data.get("stats", {}), ensure_ascii=False),
-                    int(data.get("createdAt", 0)),
+                    json.dumps(frames, ensure_ascii=False),
+                    json.dumps(stats, ensure_ascii=False),
+                    created_at,
                 ),
             )
             conn.commit()

@@ -1630,6 +1630,8 @@
       }
     }
 
+    const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
     async function loadAllRecordsFromServer() {
       try {
         const res = await fetch('/api/recordings', { cache: 'no-store' });
@@ -1640,6 +1642,32 @@
         console.warn('服务器读取失败:', err);
         return [];
       }
+    }
+
+    async function ensureRecordFrames(rec) {
+      if (!rec || Array.isArray(rec.frames)) return rec && rec.frames ? rec.frames : [];
+      if (!useServerStorage) {
+        rec.frames = [];
+        return rec.frames;
+      }
+      if (rec._framesPromise) return rec._framesPromise;
+      rec._framesPromise = (async () => {
+        try {
+          const res = await fetch(`/api/recordings/${encodeURIComponent(rec.id)}`, { cache: 'no-store' });
+          if (res.ok) {
+            const detail = await res.json();
+            rec.frames = Array.isArray(detail.frames) ? detail.frames : [];
+            return rec.frames;
+          }
+        } catch (err) {
+          console.warn('加载录音曲线失败:', err);
+        } finally {
+          rec._framesPromise = null;
+        }
+        rec.frames = [];
+        return rec.frames;
+      })();
+      return rec._framesPromise;
     }
 
     async function deleteRecordFromServer(id) {
@@ -1750,7 +1778,7 @@
       document.getElementById('statusInfo').textContent = '录制已完成，正在生成分析报告...';
     }
 
-    function handleRecordingComplete() {
+    async function handleRecordingComplete() {
       const durationSec = (performance.now() - recordingStartTime) / 1000;
       if (durationSec < 0.5) {
         document.getElementById('statusInfo').textContent = '录制时间过短，已舍弃';
@@ -1817,7 +1845,11 @@
       // 本地 IndexedDB 持久化 + 如已连接后端则同步到路由器 SQLite
       saveRecordToDB(recordItem);
       if (useServerStorage) {
-        saveRecordToServer(recordItem);
+        saveRecordToServer(recordItem).then((synced) => {
+          if (!synced) {
+            document.getElementById('statusInfo').textContent = '⚠️ 已保存到本地浏览器，但服务器同步失败';
+          }
+        });
       }
 
       // 自动选中这条新录音
@@ -1839,49 +1871,101 @@
       navRecordCount.textContent = count;
       sidebarRecordBadge.textContent = count;
 
+      sidebarList.innerHTML = '';
       if (count === 0) {
-        sidebarList.innerHTML = `
-          <div class="empty-placeholder">
-            <div style="font-size:2.5rem; opacity:0.6;">🎙️</div>
-            <p>暂无录音记录</p>
-            <button class="btn btn-primary" onclick="switchTab('trainer')" style="font-size:0.8rem; margin-top:4px;">
-              去录制一段演唱
-            </button>
-          </div>
+        const empty = document.createElement('div');
+        empty.className = 'empty-placeholder';
+        empty.innerHTML = `
+          <div style="font-size:2.5rem; opacity:0.6;">🎙️</div>
+          <p>暂无录音记录</p>
         `;
+        const goBtn = document.createElement('button');
+        goBtn.className = 'btn btn-primary';
+        goBtn.style.cssText = 'font-size:0.8rem; margin-top:4px;';
+        goBtn.textContent = '去录制一段演唱';
+        goBtn.addEventListener('click', () => switchTab('trainer'));
+        empty.appendChild(goBtn);
+        sidebarList.appendChild(empty);
         return;
       }
 
-      sidebarList.innerHTML = '';
       recordingsHistory.forEach((rec, index) => {
         const card = document.createElement('div');
         const isCurrent = currentPlaybackRecord && currentPlaybackRecord.id === rec.id;
         card.className = `record-card ${isCurrent ? 'active' : ''}`;
         card.id = `card_${rec.id}`;
 
-        const isGood = rec.stats.inTunePercent >= 70;
-        card.innerHTML = `
-          <div class="card-top">
-            <div class="card-title">🎵 录音 #${recordingsHistory.length - index} &bull; ${rec.timeStr}</div>
-            <div class="card-duration">${formatTimeSec(rec.durationSec)}</div>
-          </div>
-          <div class="card-stats">
-            <div class="stat-pill ${isGood ? 'success' : ''}">🎯 达标率: <strong>${rec.stats.inTunePercent}%</strong></div>
-            <div class="stat-pill">📐 偏差: <strong>±${rec.stats.avgCents} cents</strong></div>
-            <div class="stat-pill">🎹 音域: <strong>${rec.stats.range}</strong></div>
-          </div>
-          <div class="card-actions">
-            <button class="card-btn card-btn-primary" onclick="event.stopPropagation(); playRecord('${rec.id}')">
-              <span>▶️</span> 播放
-            </button>
-            <button class="card-btn" onclick="event.stopPropagation(); downloadAudio('${rec.id}')">
-              <span>💾</span> 下载
-            </button>
-            <button class="card-btn card-btn-danger" onclick="event.stopPropagation(); deleteRecord('${rec.id}')">
-              <span>🗑️</span> 删除
-            </button>
-          </div>
-        `;
+        const stats = rec.stats || {};
+        const inTunePct = Number(stats.inTunePercent || 0);
+        const avgCents = stats.avgCents ?? 0;
+        const rangeText = stats.range || '--';
+        const isGood = inTunePct >= 70;
+
+        const top = document.createElement('div');
+        top.className = 'card-top';
+        const title = document.createElement('div');
+        title.className = 'card-title';
+        title.textContent = `🎵 录音 #${recordingsHistory.length - index} • ${rec.timeStr || '--:--:--'}`;
+        const duration = document.createElement('div');
+        duration.className = 'card-duration';
+        duration.textContent = formatTimeSec(rec.durationSec);
+        top.append(title, duration);
+
+        const statsRow = document.createElement('div');
+        statsRow.className = 'card-stats';
+
+        const pill1 = document.createElement('div');
+        pill1.className = `stat-pill ${isGood ? 'success' : ''}`;
+        pill1.append('🎯 达标率: ');
+        const s1 = document.createElement('strong');
+        s1.textContent = `${inTunePct}%`;
+        pill1.appendChild(s1);
+
+        const pill2 = document.createElement('div');
+        pill2.className = 'stat-pill';
+        pill2.append('📐 偏差: ');
+        const s2 = document.createElement('strong');
+        s2.textContent = `±${avgCents} cents`;
+        pill2.appendChild(s2);
+
+        const pill3 = document.createElement('div');
+        pill3.className = 'stat-pill';
+        pill3.append('🎹 音域: ');
+        const s3 = document.createElement('strong');
+        s3.textContent = String(rangeText);
+        pill3.appendChild(s3);
+
+        statsRow.append(pill1, pill2, pill3);
+
+        const actions = document.createElement('div');
+        actions.className = 'card-actions';
+
+        const playBtn = document.createElement('button');
+        playBtn.className = 'card-btn card-btn-primary';
+        playBtn.textContent = '▶️ 播放';
+        playBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          playRecord(rec.id);
+        });
+
+        const dlBtn = document.createElement('button');
+        dlBtn.className = 'card-btn';
+        dlBtn.textContent = '💾 下载';
+        dlBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          downloadAudio(rec.id);
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'card-btn card-btn-danger';
+        delBtn.textContent = '🗑️ 删除';
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteRecord(rec.id);
+        });
+
+        actions.append(playBtn, dlBtn, delBtn);
+        card.append(top, statsRow, actions);
 
         card.addEventListener('click', () => {
           selectRecordForPlayback(rec);
@@ -1947,6 +2031,7 @@
       }
       const exported = [];
       for (const rec of recordingsHistory) {
+        const frames = await ensureRecordFrames(rec);
         let blob = rec.audioBlob;
         if (!blob && rec.audioUrl) {
           const resp = await fetch(rec.audioUrl);
@@ -1958,7 +2043,7 @@
           timeStr: rec.timeStr,
           durationSec: rec.durationSec,
           mimeType: rec.mimeType,
-          frames: rec.frames,
+          frames: frames,
           stats: rec.stats,
           createdAt: rec.createdAt || Date.now(),
           audioBase64
@@ -1994,7 +2079,7 @@
         }
         let importedCount = 0;
         for (const item of list) {
-          if (!item.id || !item.audioBase64) continue;
+          if (!item || typeof item.id !== 'string' || !SAFE_ID_RE.test(item.id) || !item.audioBase64) continue;
           const blob = base64ToBlob(item.audioBase64, item.mimeType);
           const rec = {
             id: item.id,
@@ -2061,7 +2146,7 @@
       currentPlaybackRecord = rec;
       renderSidebarList();
 
-      pbRecordTitle.textContent = `录音 &bull; ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
+      pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
       playbackAudio.src = rec.audioUrl;
       playbackAudio.playbackRate = parseFloat(pbSpeed.value);
       playbackAudio.currentTime = 0;
@@ -2072,6 +2157,14 @@
       pbDownloadBtn.onclick = () => downloadAudio(rec.id);
 
       drawStudioPlayback();
+
+      if (!Array.isArray(rec.frames)) {
+        ensureRecordFrames(rec).then(() => {
+          if (currentPlaybackRecord && currentPlaybackRecord.id === rec.id && currentTab === 'studio') {
+            drawStudioPlayback();
+          }
+        });
+      }
     }
 
     window.playRecord = function(id) {
@@ -2118,6 +2211,15 @@
     playbackAudio.addEventListener('ended', () => {
       playbackPlayIcon.textContent = '▶️';
       playbackPlayText.textContent = '重播';
+      drawStudioPlayback();
+    });
+
+    playbackAudio.addEventListener('pause', () => {
+      if (currentTab === 'studio') drawStudioPlayback();
+    });
+
+    playbackAudio.addEventListener('seeked', () => {
+      if (currentTab === 'studio') drawStudioPlayback();
     });
 
     /* ==========================================================================
@@ -2154,20 +2256,21 @@
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
 
-      pianoCanvas.width = 80 * window.devicePixelRatio;
-      pianoCanvas.height = h * window.devicePixelRatio;
+      pianoCanvas.width = 80 * dpr;
+      pianoCanvas.height = h * dpr;
       pianoCanvas.style.width = '80px';
       pianoCanvas.style.height = `${h}px`;
 
-      const rollWidth = w - 80;
-      rollCanvas.width = rollWidth * window.devicePixelRatio;
-      rollCanvas.height = h * window.devicePixelRatio;
+      const rollWidth = Math.max(0, w - 80);
+      rollCanvas.width = rollWidth * dpr;
+      rollCanvas.height = h * dpr;
       rollCanvas.style.width = `${rollWidth}px`;
       rollCanvas.style.height = `${h}px`;
 
-      pCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
-      rCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
     function resizeStudioCanvases() {
@@ -2175,25 +2278,29 @@
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
 
-      playbackPianoCanvas.width = 80 * window.devicePixelRatio;
-      playbackPianoCanvas.height = h * window.devicePixelRatio;
+      playbackPianoCanvas.width = 80 * dpr;
+      playbackPianoCanvas.height = h * dpr;
       playbackPianoCanvas.style.width = '80px';
       playbackPianoCanvas.style.height = `${h}px`;
 
-      const rollWidth = w - 80;
-      playbackRollCanvas.width = rollWidth * window.devicePixelRatio;
-      playbackRollCanvas.height = h * window.devicePixelRatio;
+      const rollWidth = Math.max(0, w - 80);
+      playbackRollCanvas.width = rollWidth * dpr;
+      playbackRollCanvas.height = h * dpr;
       playbackRollCanvas.style.width = `${rollWidth}px`;
       playbackRollCanvas.style.height = `${h}px`;
 
-      pbPCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
-      pbRCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      pbPCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      pbRCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
     window.addEventListener('resize', () => {
       resizeLiveCanvases();
       resizeStudioCanvases();
+      if (currentTab === 'studio') {
+        drawStudioPlayback();
+      }
     });
 
     function midiToY(midi, canvasHeight, offset = viewOffsetY) {
@@ -2410,6 +2517,15 @@
       playbackSlider.value = currentPlayTime;
       playbackTimeBadge.textContent = `${formatTimeSec(currentPlayTime)} / ${formatTimeSec(duration)}`;
 
+      if (!Array.isArray(rec.frames)) {
+        pbRCtx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        pbRCtx.font = '14px sans-serif';
+        pbRCtx.textAlign = 'center';
+        pbRCtx.fillText('正在按需加载音高曲线...', w / 2, h / 2);
+        return;
+      }
+
+      const frames = rec.frames;
       const padLeft = 40;
       const usableW = Math.max(100, w - padLeft - 40);
       const pxPerSec = duration > 0 ? (usableW / duration) : 100;
@@ -2422,8 +2538,8 @@
       let lastY = 0;
 
       // 渲染整条录制的音高曲线
-      for (let i = 0; i < rec.frames.length; i++) {
-        const frame = rec.frames[i];
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
         const sec = frame.t / 1000;
         const x = padLeft + sec * pxPerSec;
 
@@ -2486,11 +2602,11 @@
       let closestFrame = null;
       let minDiff = 200;
 
-      for (let i = 0; i < rec.frames.length; i++) {
-        const diff = Math.abs(rec.frames[i].t - playMs);
+      for (let i = 0; i < frames.length; i++) {
+        const diff = Math.abs(frames[i].t - playMs);
         if (diff < minDiff) {
           minDiff = diff;
-          closestFrame = rec.frames[i];
+          closestFrame = frames[i];
         }
       }
 
@@ -2591,8 +2707,8 @@
           renderPianoKeys(pCtx, h, viewOffsetY, currentTargetMidi);
           drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now);
         }
-      } else {
-        // 回放中心页面
+      } else if (currentPlaybackRecord && !playbackAudio.paused) {
+        // 回放中心仅在播放中按帧刷新指针与实时音高
         drawStudioPlayback();
       }
     }
@@ -2788,7 +2904,7 @@
       btn.disabled = true;
       btn.textContent = '⏳ 同步中...';
 
-      const targetBase = 'http://192.168.0.1:8095';
+      const targetBase = window.location.protocol === 'https:' ? window.location.origin : 'http://192.168.0.1:8095';
       let okCount = 0;
       try {
         for (const rec of recordingsHistory) {
