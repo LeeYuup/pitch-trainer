@@ -33,6 +33,7 @@
     body {
       background: var(--bg);
       color: var(--text);
+      height: 100dvh;
       min-height: 100vh;
       display: flex;
       flex-direction: column;
@@ -316,10 +317,26 @@
       z-index: 10;
     }
 
+    @media (max-width: 1200px) {
+      .dashboard {
+        grid-template-columns: 185px 1fr 200px;
+        padding: 8px 16px;
+        gap: 12px;
+      }
+    }
+
     @media (max-width: 960px) {
       .dashboard {
-        grid-template-columns: 1fr;
-        gap: 10px;
+        grid-template-columns: 1fr auto;
+        gap: 8px 12px;
+        padding: 8px 12px;
+      }
+      .tuner-meter-container {
+        grid-column: 1 / -1;
+      }
+      .note-name {
+        font-size: 2.6rem;
+        min-width: 84px;
       }
     }
 
@@ -511,12 +528,14 @@
       z-index: 5;
       box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
       cursor: pointer;
+      touch-action: none;
     }
 
     #rollCanvas {
       flex: 1;
       height: 100%;
       cursor: crosshair;
+      touch-action: none;
     }
 
     .freeze-banner {
@@ -908,12 +927,19 @@
       z-index: 5;
       box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
       cursor: pointer;
+      touch-action: none;
     }
 
     #playbackRollCanvas {
       flex: 1;
       height: 100%;
       cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* 移动端侧栏切换按钮（桌面隐藏） */
+    .mobile-sidebar-toggle {
+      display: none;
     }
 
     /* 底部通用状态栏 */
@@ -940,6 +966,295 @@
       background: rgba(255, 255, 255, 0.1);
       border-radius: 4px;
       color: var(--text);
+    }
+
+    /* -------------------------------------------------------------
+       多分辨率与移动端/平板端自适应布局
+       ------------------------------------------------------------- */
+    @media (max-width: 1200px) {
+      .studio-sidebar {
+        width: 310px;
+      }
+    }
+
+    @media (max-width: 960px) {
+      header {
+        padding: 8px 12px;
+        gap: 8px;
+      }
+      .brand-section {
+        width: 100%;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .header-right-controls {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 6px;
+        padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .header-right-controls .control-item {
+        flex-shrink: 0;
+      }
+      .studio-page {
+        flex-direction: column;
+      }
+      .studio-sidebar {
+        width: 100%;
+        max-height: 34dvh;
+        border-right: none;
+        border-bottom: 1px solid var(--card-border);
+      }
+      .studio-sidebar.collapsed {
+        display: none;
+      }
+      .sidebar-header {
+        padding: 10px 12px;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .sidebar-list {
+        padding: 10px 12px;
+        gap: 8px;
+      }
+      .mobile-sidebar-toggle {
+        display: inline-flex;
+      }
+      .studio-player-bar {
+        padding: 8px 12px;
+        gap: 8px 10px;
+      }
+      .playback-info-box {
+        width: 100%;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .playback-main-note {
+        font-size: 1.85rem;
+        min-width: 46px;
+      }
+      .playback-meta-box {
+        flex: 1;
+        min-width: 140px;
+      }
+      .playback-slider-box {
+        width: 100%;
+        min-width: 180px;
+      }
+      .song-chapters-bar {
+        padding: 6px 12px;
+        gap: 6px;
+      }
+      .chapters-scroll {
+        flex-basis: 100%;
+        width: 100%;
+        -webkit-overflow-scrolling: touch;
+      }
+      .chapter-tools {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .chapter-tools > * {
+        flex-shrink: 0;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .brand-icon {
+        width: 28px;
+        height: 28px;
+        font-size: 0.95rem;
+      }
+      .brand h1 {
+        font-size: 0.98rem;
+      }
+      .nav-tab {
+        padding: 5px 10px;
+        font-size: 0.78rem;
+        gap: 5px;
+      }
+      .trainer-actions-bar {
+        padding: 6px 12px;
+        gap: 6px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+      .trainer-actions-bar .btn {
+        flex-shrink: 0;
+      }
+      button.btn {
+        padding: 6px 10px;
+        font-size: 0.78rem;
+      }
+      #pianoCanvas,
+      #playbackPianoCanvas {
+        width: 56px;
+      }
+      .vu-meter-box {
+        max-width: 130px;
+      }
+      footer {
+        padding: 5px 12px;
+        font-size: 0.7rem;
+      }
+      footer .key-tip {
+        display: none;
+      }
+      .toast-notice {
+        width: calc(100vw - 24px);
+        max-width: 420px;
+        padding: 10px 14px;
+        font-size: 0.82rem;
+        gap: 10px;
+      }
+    }
+
+    @media (max-height: 540px) {
+      header {
+        padding: 4px 12px;
+        gap: 6px;
+      }
+      .trainer-actions-bar {
+        padding: 4px 12px;
+      }
+      .dashboard {
+        padding: 4px 12px;
+        gap: 6px 10px;
+      }
+      .note-name {
+        font-size: 2rem;
+        min-width: 70px;
+      }
+      .meter-labels {
+        display: none;
+      }
+      .cents-value-badge {
+        font-size: 0.85rem;
+        padding: 2px 10px;
+      }
+      .meter-track-wrapper {
+        height: 18px;
+      }
+      .studio-player-bar {
+        padding: 4px 12px;
+        gap: 8px;
+      }
+      .playback-main-note {
+        font-size: 1.5rem;
+        min-width: 42px;
+      }
+      .song-chapters-bar {
+        padding: 4px 12px;
+      }
+      footer {
+        padding: 3px 12px;
+      }
+      footer .key-tip {
+        display: none;
+      }
+    }
+
+    @media (max-height: 540px) and (min-width: 640px) {
+      header {
+        flex-wrap: nowrap;
+        gap: 8px;
+      }
+      .brand-section {
+        width: auto;
+        flex-wrap: nowrap;
+        flex-shrink: 0;
+      }
+      .brand h1 {
+        display: none;
+      }
+      .nav-tab {
+        padding: 4px 10px;
+        font-size: 0.78rem;
+      }
+      .header-right-controls {
+        width: auto;
+        flex: 1 1 0%;
+        min-width: 0;
+        justify-content: flex-start;
+      }
+      .header-right-controls .control-item {
+        padding: 3px 6px;
+        font-size: 0.74rem;
+      }
+      .dashboard {
+        grid-template-columns: 155px 1fr 165px;
+      }
+      .tuner-meter-container {
+        grid-column: auto;
+      }
+      .studio-page {
+        flex-direction: row;
+      }
+      .studio-sidebar {
+        width: 245px;
+        max-height: none;
+        height: 100%;
+        border-right: 1px solid var(--card-border);
+        border-bottom: none;
+      }
+      .studio-player-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        gap: 8px;
+      }
+      .studio-player-bar > * {
+        flex-shrink: 0;
+      }
+      .playback-info-box {
+        width: auto;
+        flex-wrap: nowrap;
+      }
+      .playback-meta-box {
+        min-width: 0;
+        max-width: 140px;
+      }
+      .playback-meta-box > div {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .playback-slider-box {
+        width: auto;
+        flex: 1 0 150px;
+        min-width: 150px;
+        gap: 6px;
+      }
+      .playback-slider {
+        min-width: 32px;
+        width: 100%;
+      }
+      .playback-time-badge {
+        font-size: 0.74rem;
+        flex-shrink: 0;
+      }
+      .song-chapters-bar {
+        flex-wrap: nowrap;
+        gap: 8px;
+      }
+      .chapters-scroll {
+        flex-basis: auto;
+        width: auto;
+        flex: 1 1 0%;
+        min-width: 0;
+      }
+      .chapter-tools {
+        width: auto;
+        max-width: 52%;
+        flex-shrink: 0;
+      }
     }
   </style>
 </head>
@@ -1106,7 +1421,7 @@
     <section class="view-page" id="pageStudio">
       <div class="studio-page">
         <!-- 左侧录音历史列表栏 -->
-        <aside class="studio-sidebar">
+        <aside class="studio-sidebar" id="studioSidebar">
           <div class="sidebar-header">
             <div>
               <h2>📁 录音列表 <span class="nav-badge" id="sidebarRecordBadge">0</span></h2>
@@ -1146,6 +1461,9 @@
           <!-- 播放控制栏 -->
           <div class="studio-player-bar">
             <div class="playback-info-box">
+              <button class="btn mobile-sidebar-toggle" id="toggleSidebarBtn" title="展开/收起录音列表">
+                <span>📁</span> 列表
+              </button>
               <button class="btn btn-primary" id="playbackToggleBtn">
                 <span id="playbackPlayIcon">▶️</span>
                 <span id="playbackPlayText">播放</span>
@@ -2949,19 +3267,32 @@
     let pbDragStartY = 0;
     let pbStartOffsetY = 0;
 
+    function getPianoWidth() {
+      return window.innerWidth <= 640 ? 56 : 80;
+    }
+
+    function getVisibleSemitonesForHeight(h) {
+      if (h > 0 && h < 360) return 20;
+      if (h > 0 && h < 540) return 26;
+      return 32;
+    }
+
     function resizeLiveCanvases() {
       const container = rollCanvas.parentElement;
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (!w || !h) return;
       const dpr = window.devicePixelRatio || 1;
+      const pianoW = getPianoWidth();
+      visibleSemitones = getVisibleSemitonesForHeight(h);
 
-      pianoCanvas.width = 80 * dpr;
+      pianoCanvas.width = pianoW * dpr;
       pianoCanvas.height = h * dpr;
-      pianoCanvas.style.width = '80px';
+      pianoCanvas.style.width = `${pianoW}px`;
       pianoCanvas.style.height = `${h}px`;
 
-      const rollWidth = Math.max(0, w - 80);
+      const rollWidth = Math.max(0, w - pianoW);
       rollCanvas.width = rollWidth * dpr;
       rollCanvas.height = h * dpr;
       rollCanvas.style.width = `${rollWidth}px`;
@@ -2976,14 +3307,17 @@
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      if (!w || !h) return;
       const dpr = window.devicePixelRatio || 1;
+      const pianoW = getPianoWidth();
+      visibleSemitones = getVisibleSemitonesForHeight(h);
 
-      playbackPianoCanvas.width = 80 * dpr;
+      playbackPianoCanvas.width = pianoW * dpr;
       playbackPianoCanvas.height = h * dpr;
-      playbackPianoCanvas.style.width = '80px';
+      playbackPianoCanvas.style.width = `${pianoW}px`;
       playbackPianoCanvas.style.height = `${h}px`;
 
-      const rollWidth = Math.max(0, w - 80);
+      const rollWidth = Math.max(0, w - pianoW);
       playbackRollCanvas.width = rollWidth * dpr;
       playbackRollCanvas.height = h * dpr;
       playbackRollCanvas.style.width = `${rollWidth}px`;
@@ -3001,6 +3335,34 @@
       }
     });
 
+    if (typeof ResizeObserver === 'function') {
+      const liveWrap = rollCanvas.parentElement;
+      const studioWrap = playbackRollCanvas.parentElement;
+      const ro = new ResizeObserver(() => {
+        if (currentTab === 'trainer') {
+          resizeLiveCanvases();
+        } else {
+          resizeStudioCanvases();
+          drawStudioPlayback();
+        }
+      });
+      if (liveWrap) ro.observe(liveWrap);
+      if (studioWrap) ro.observe(studioWrap);
+    }
+
+    const studioSidebarEl = document.getElementById('studioSidebar');
+    const toggleSidebarBtn = document.getElementById('toggleSidebarBtn');
+    if (toggleSidebarBtn && studioSidebarEl) {
+      toggleSidebarBtn.addEventListener('click', () => {
+        const collapsed = studioSidebarEl.classList.toggle('collapsed');
+        toggleSidebarBtn.innerHTML = collapsed ? '<span>📂</span> 展开列表' : '<span>📁</span> 收起列表';
+        requestAnimationFrame(() => {
+          resizeStudioCanvases();
+          drawStudioPlayback();
+        });
+      });
+    }
+
     function midiToY(midi, canvasHeight, offset = viewOffsetY) {
       const keyHeight = canvasHeight / visibleSemitones;
       const centerMidi = 60 + offset;
@@ -3016,9 +3378,9 @@
     }
 
     // 绘制通用钢琴键
-    function renderPianoKeys(ctx, h, offset, targetMidi) {
-      ctx.clearRect(0, 0, 80, h);
-      const keyHeight = h / visibleSemitones;
+    function renderPianoKeys(ctx, h, offset, targetMidi, pianoW = getPianoWidth()) {
+      ctx.clearRect(0, 0, pianoW, h);
+      const blackW = Math.round(pianoW * 0.65);
 
       for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
         const yTop = midiToY(m + 0.5, h, offset);
@@ -3032,19 +3394,19 @@
 
         if (isBlack) {
           ctx.fillStyle = '#1e293b';
-          ctx.fillRect(0, yTop, 52, actualH);
+          ctx.fillRect(0, yTop, blackW, actualH);
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-          ctx.strokeRect(0, yTop, 52, actualH);
+          ctx.strokeRect(0, yTop, blackW, actualH);
         } else {
           ctx.fillStyle = isC ? '#f8fafc' : '#cbd5e1';
-          ctx.fillRect(0, yTop, 80, actualH);
+          ctx.fillRect(0, yTop, pianoW, actualH);
           ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
-          ctx.strokeRect(0, yTop, 80, actualH);
+          ctx.strokeRect(0, yTop, pianoW, actualH);
         }
 
         if (m === targetMidi) {
           ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-          ctx.fillRect(0, yTop, 80, actualH);
+          ctx.fillRect(0, yTop, pianoW, actualH);
         }
 
         const semitone = ((m % 12) + 12) % 12;
@@ -3052,18 +3414,19 @@
         const name = NOTE_NAMES[semitone] + octave;
 
         if (!isBlack || actualH > 14) {
-          ctx.font = isC ? 'bold 11px sans-serif' : '10px sans-serif';
+          const compact = pianoW < 64;
+          ctx.font = isC ? `bold ${compact ? 10 : 11}px sans-serif` : `${compact ? 9 : 10}px sans-serif`;
           ctx.fillStyle = isBlack ? '#94a3b8' : (isC ? '#1e1b4b' : '#475569');
           ctx.textAlign = 'right';
           ctx.textBaseline = 'middle';
-          ctx.fillText(name, isBlack ? 48 : 74, (yTop + yBottom) / 2);
+          ctx.fillText(name, isBlack ? blackW - 3 : pianoW - 5, (yTop + yBottom) / 2);
         }
       }
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
       ctx.beginPath();
-      ctx.moveTo(79.5, 0);
-      ctx.lineTo(79.5, h);
+      ctx.moveTo(pianoW - 0.5, 0);
+      ctx.lineTo(pianoW - 0.5, h);
       ctx.stroke();
     }
 
@@ -3551,8 +3914,8 @@
       playTone(freq, tone, 1.2);
     });
 
-    // 实时琴键点击发声
-    pianoCanvas.addEventListener('mousedown', (e) => {
+    // 实时琴键点击/触控发声
+    pianoCanvas.addEventListener('pointerdown', (e) => {
       const rect = pianoCanvas.getBoundingClientRect();
       const clickY = e.clientY - rect.top;
       const clickedMidi = Math.round(yToMidi(clickY, pianoCanvas.clientHeight, viewOffsetY));
@@ -3568,15 +3931,15 @@
       }
     });
 
-    // 实时画布拖拽浏览
-    rollCanvas.addEventListener('mousedown', (e) => {
+    // 实时画布拖拽浏览（兼容鼠标与触屏）
+    rollCanvas.addEventListener('pointerdown', (e) => {
       isDraggingView = true;
       dragStartY = e.clientY;
       startOffsetY = viewOffsetY;
     });
 
-    // 回放中心琴键点击发声
-    playbackPianoCanvas.addEventListener('mousedown', (e) => {
+    // 回放中心琴键点击/触控发声
+    playbackPianoCanvas.addEventListener('pointerdown', (e) => {
       const rect = playbackPianoCanvas.getBoundingClientRect();
       const clickY = e.clientY - rect.top;
       const clickedMidi = Math.round(yToMidi(clickY, playbackPianoCanvas.clientHeight, pbViewOffsetY));
@@ -3588,12 +3951,12 @@
       }
     });
 
-    // 回放中心画布点击快速跳转 (Seek)、垂直音域拖拽、水平时间浏览
+    // 回放中心画布点击快速跳转 (Seek)、垂直音域拖拽、水平时间浏览（兼容鼠标与触屏）
     let pbDragStartX = 0;
     let pbStartScrollOffset = 0;
     let pbDidDrag = false;
 
-    playbackRollCanvas.addEventListener('mousedown', (e) => {
+    playbackRollCanvas.addEventListener('pointerdown', (e) => {
       isPbDragging = true;
       pbDidDrag = false;
       pbDragStartX = e.clientX;
@@ -3616,7 +3979,7 @@
       drawStudioPlayback();
     }, { passive: false });
 
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (isDraggingView && currentTab === 'trainer') {
         const deltaY = e.clientY - dragStartY;
         const keyHeight = rollCanvas.clientHeight / visibleSemitones;
@@ -3644,7 +4007,7 @@
       }
     });
 
-    window.addEventListener('mouseup', (e) => {
+    function endPointerDrag(e) {
       if (isPbDragging && !pbDidDrag && currentPlaybackRecord && currentTab === 'studio' && e.target === playbackRollCanvas) {
         const rect = playbackRollCanvas.getBoundingClientRect();
         const clickX = e.clientX - rect.left;
@@ -3658,6 +4021,12 @@
         pbManualScrollOffset = 0;
         drawStudioPlayback();
       }
+      isDraggingView = false;
+      isPbDragging = false;
+    }
+
+    window.addEventListener('pointerup', endPointerDrag);
+    window.addEventListener('pointercancel', () => {
       isDraggingView = false;
       isPbDragging = false;
     });
