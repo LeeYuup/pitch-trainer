@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.db
+*.webm
+*.ogg
+pitch_recordings_backup_*.json
+.env

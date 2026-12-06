@@ -1,0 +1,2827 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pitch Trainer &bull; 实时音准训练与录音回放中心</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --panel-bg: rgba(18, 24, 38, 0.95);
+      --card-bg: rgba(255, 255, 255, 0.04);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --perfect: #10b981;
+      --good: #38bdf8;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --record-red: #f43f5e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* 顶部主导航栏 */
+    header {
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--card-border);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      z-index: 30;
+      backdrop-filter: blur(14px);
+    }
+
+    .brand-section {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #6366f1, #a855f7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.15rem;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
+    }
+
+    .brand h1 {
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    /* 核心导航 Tab 切换器 */
+    .nav-tabs {
+      display: flex;
+      background: rgba(0, 0, 0, 0.4);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      gap: 4px;
+    }
+
+    .nav-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      transition: all 0.2s ease;
+    }
+
+    .nav-tab:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .nav-tab.active {
+      background: var(--accent);
+      color: #ffffff;
+      box-shadow: 0 2px 10px rgba(99, 102, 241, 0.45);
+    }
+
+    .nav-badge {
+      background: rgba(255, 255, 255, 0.2);
+      color: #fff;
+      font-size: 0.72rem;
+      padding: 1px 6px;
+      border-radius: 10px;
+      font-weight: 700;
+    }
+
+    .nav-tab.active .nav-badge {
+      background: #ffffff;
+      color: var(--accent);
+    }
+
+    .header-right-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* 通用按钮 */
+    button.btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      font-size: 0.83rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+
+    button.btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      transform: translateY(-1px);
+    }
+
+    button.btn-primary {
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      border-color: transparent;
+      box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35);
+    }
+
+    button.btn-primary:hover {
+      background: linear-gradient(135deg, #4338ca, #6d28d9);
+      box-shadow: 0 6px 18px rgba(79, 70, 229, 0.5);
+    }
+
+    button.btn-danger {
+      background: #dc2626;
+      border-color: transparent;
+    }
+
+    button.btn-record {
+      border-color: rgba(244, 63, 94, 0.4);
+      background: rgba(244, 63, 94, 0.12);
+      color: #fda4af;
+    }
+
+    button.btn-record.recording {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 0 16px rgba(225, 29, 72, 0.6);
+      animation: recordGlow 1.8s infinite;
+    }
+
+    @keyframes recordGlow {
+      0%, 100% { box-shadow: 0 0 12px rgba(225, 29, 72, 0.5); }
+      50% { box-shadow: 0 0 24px rgba(225, 29, 72, 0.85); }
+    }
+
+    .record-indicator {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--record-red);
+    }
+
+    .recording .record-indicator {
+      background: #fff;
+      animation: blink 1s infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.2; }
+    }
+
+    button.btn-active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--good);
+      color: var(--good);
+    }
+
+    .control-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      background: rgba(255, 255, 255, 0.03);
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+    }
+
+    .control-item select, .control-item input[type="range"] {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 4px;
+      padding: 2px 4px;
+      font-size: 0.8rem;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .control-item select option {
+      background: #1e293b;
+      color: #fff;
+    }
+
+    .control-item input[type="range"] {
+      width: 65px;
+      height: 4px;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 2px;
+      outline: none;
+      border: none;
+    }
+
+    .control-item input[type="range"]::-webkit-slider-thumb {
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--good);
+      cursor: pointer;
+    }
+
+    /* 主视图容器 */
+    main.view-container {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .view-page {
+      flex: 1;
+      display: none;
+      flex-direction: column;
+      overflow: hidden;
+      width: 100%;
+      height: 100%;
+    }
+
+    .view-page.active {
+      display: flex;
+    }
+
+    /* -------------------------------------------------------------
+       页面 1: 实时音准训练页 (Live Trainer)
+       ------------------------------------------------------------- */
+    .trainer-actions-bar {
+      background: rgba(18, 24, 38, 0.7);
+      border-bottom: 1px solid var(--card-border);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* 仪表盘 */
+    .dashboard {
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--card-border);
+      padding: 10px 24px;
+      display: grid;
+      grid-template-columns: 210px 1fr 220px;
+      align-items: center;
+      gap: 16px;
+      z-index: 10;
+    }
+
+    @media (max-width: 960px) {
+      .dashboard {
+        grid-template-columns: 1fr;
+        gap: 10px;
+      }
+    }
+
+    .note-display {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+    }
+
+    .note-name {
+      font-size: 3.8rem;
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 120px;
+      transition: color 0.15s ease, text-shadow 0.15s ease;
+    }
+
+    .note-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .freq-value {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .target-freq {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+
+    .tuner-meter-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+
+    .cents-value-badge {
+      font-size: 1.05rem;
+      font-weight: 700;
+      padding: 3px 16px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--card-border);
+      font-variant-numeric: tabular-nums;
+      transition: all 0.2s ease;
+    }
+
+    .meter-track-wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 440px;
+      height: 26px;
+      background: rgba(0, 0, 0, 0.4);
+      border-radius: 13px;
+      border: 1px solid var(--card-border);
+      display: flex;
+      align-items: center;
+      overflow: hidden;
+      padding: 0 4px;
+    }
+
+    .meter-ticks {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 16px;
+      pointer-events: none;
+    }
+
+    .meter-tick {
+      width: 1px;
+      height: 8px;
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    .meter-tick.center {
+      height: 18px;
+      width: 2px;
+      background: var(--perfect);
+      box-shadow: 0 0 6px var(--perfect);
+    }
+
+    .meter-perfect-zone {
+      position: absolute;
+      top: 0;
+      left: 45%;
+      width: 10%;
+      height: 100%;
+      background: rgba(16, 185, 129, 0.12);
+      pointer-events: none;
+    }
+
+    .meter-needle {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 50%;
+      width: 6px;
+      border-radius: 3px;
+      background: var(--text-muted);
+      transform: translateX(-50%);
+      transition: left 0.08s ease-out, background-color 0.15s ease, box-shadow 0.15s ease;
+      box-shadow: 0 0 8px rgba(0,0,0,0.5);
+    }
+
+    .meter-labels {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+      max-width: 440px;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      padding: 0 4px;
+    }
+
+    .dashboard-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+
+    .vu-meter-box {
+      width: 100%;
+      max-width: 180px;
+    }
+
+    .vu-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.7rem;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+    }
+
+    .vu-bar-bg {
+      position: relative;
+      height: 7px;
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .vu-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #10b981, #38bdf8 70%, #f59e0b 90%, #ef4444 100%);
+      transition: width 0.06s linear;
+    }
+
+    .vu-gate-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #f87171;
+      transform: translateX(-50%);
+      box-shadow: 0 0 4px #ef4444;
+    }
+
+    /* 画布区域 */
+    .canvas-wrapper {
+      flex: 1;
+      position: relative;
+      display: flex;
+      overflow: hidden;
+      background: #080b13;
+    }
+
+    #pianoCanvas {
+      width: 80px;
+      height: 100%;
+      flex-shrink: 0;
+      z-index: 5;
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
+      cursor: pointer;
+    }
+
+    #rollCanvas {
+      flex: 1;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .freeze-banner {
+      position: absolute;
+      top: 16px;
+      right: 20px;
+      background: rgba(239, 68, 68, 0.9);
+      color: #fff;
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4);
+      display: none;
+      pointer-events: none;
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.75; transform: scale(1.05); }
+    }
+
+    /* 浮动提示吐司 (Toast) */
+    .toast-notice {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-100px);
+      background: rgba(16, 24, 40, 0.95);
+      border: 1px solid var(--accent);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 15px rgba(99, 102, 241, 0.35);
+      padding: 12px 22px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      z-index: 100;
+      backdrop-filter: blur(12px);
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .toast-notice.show {
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .toast-content {
+      font-size: 0.88rem;
+    }
+
+    .toast-content strong {
+      color: var(--perfect);
+    }
+
+    /* -------------------------------------------------------------
+       页面 2: 独立录音中心 (Recordings & Playback Studio)
+       ------------------------------------------------------------- */
+    .studio-page {
+      display: flex;
+      flex-direction: row;
+      flex: 1;
+      height: 100%;
+      overflow: hidden;
+    }
+
+    /* 左侧录音历史侧边栏 */
+    .studio-sidebar {
+      width: 380px;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--card-border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid var(--card-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .sidebar-header h2 {
+      font-size: 1rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sidebar-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .record-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: all 0.2s ease;
+    }
+
+    .record-card:hover {
+      background: rgba(255, 255, 255, 0.08);
+      border-color: rgba(99, 102, 241, 0.4);
+      transform: translateY(-1px);
+    }
+
+    .record-card.active {
+      border-color: var(--good);
+      background: rgba(56, 189, 248, 0.08);
+      box-shadow: 0 0 15px rgba(56, 189, 248, 0.2);
+    }
+
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .card-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .card-duration {
+      font-size: 0.76rem;
+      color: var(--text-muted);
+      background: rgba(0, 0, 0, 0.4);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .card-stats {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .stat-pill {
+      font-size: 0.72rem;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--card-border);
+    }
+
+    .stat-pill.success {
+      background: rgba(16, 185, 129, 0.12);
+      border-color: rgba(16, 185, 129, 0.3);
+      color: var(--perfect);
+    }
+
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .card-btn {
+      padding: 4px 9px;
+      font-size: 0.75rem;
+      border-radius: 6px;
+      border: 1px solid var(--card-border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+
+    .card-btn:hover {
+      background: rgba(255, 255, 255, 0.15);
+    }
+
+    .card-btn-primary {
+      background: rgba(56, 189, 248, 0.15);
+      border-color: rgba(56, 189, 248, 0.4);
+      color: var(--good);
+    }
+
+    .card-btn-danger:hover {
+      background: rgba(239, 68, 68, 0.2);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+
+    .empty-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      text-align: center;
+      padding: 30px;
+      color: var(--text-muted);
+      gap: 12px;
+    }
+
+    /* 右侧回放主舞台 (Playback Studio Stage) */
+    .studio-main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #080b13;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* 回放控制栏 */
+    .studio-player-bar {
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--card-border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .playback-info-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .playback-main-note {
+      font-size: 2.4rem;
+      font-weight: 800;
+      color: var(--good);
+      line-height: 1;
+      min-width: 60px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .playback-meta-box {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 0.76rem;
+      color: var(--text-muted);
+    }
+
+    .playback-slider-box {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .playback-slider {
+      flex: 1;
+      height: 6px;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 3px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .playback-slider::-webkit-slider-thumb {
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 10px #38bdf8;
+      cursor: pointer;
+    }
+
+    .playback-time-badge {
+      font-size: 0.84rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* 回放画布区容器 */
+    .studio-canvas-wrapper {
+      flex: 1;
+      position: relative;
+      display: flex;
+      overflow: hidden;
+    }
+
+    #playbackPianoCanvas {
+      width: 80px;
+      height: 100%;
+      flex-shrink: 0;
+      z-index: 5;
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
+      cursor: pointer;
+    }
+
+    #playbackRollCanvas {
+      flex: 1;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    /* 底部通用状态栏 */
+    footer {
+      background: var(--panel-bg);
+      border-top: 1px solid var(--card-border);
+      padding: 6px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.74rem;
+      color: var(--text-muted);
+      z-index: 20;
+    }
+
+    .key-tip {
+      display: flex;
+      gap: 12px;
+    }
+
+    .key-badge {
+      display: inline-block;
+      padding: 1px 5px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部主导航栏 -->
+  <header>
+    <div class="brand-section">
+      <div class="brand" id="brandHomeBtn">
+        <div class="brand-icon">🎵</div>
+        <div>
+          <h1>Pitch Trainer</h1>
+        </div>
+      </div>
+
+      <!-- 核心页面导航 Tab -->
+      <nav class="nav-tabs">
+        <button class="nav-tab active" id="tabTrainer">
+          <span>🎤 实时训练</span>
+        </button>
+        <button class="nav-tab" id="tabStudio">
+          <span>📁 录音与回放中心</span>
+          <span class="nav-badge" id="navRecordCount">0</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- 顶部通用设置项 -->
+    <div class="header-right-controls">
+      <div class="control-item">
+        <label for="a4Ref">基准音 A4:</label>
+        <select id="a4Ref">
+          <option value="440" selected>440 Hz (国际标准)</option>
+          <option value="442">442 Hz (交响管弦)</option>
+          <option value="432">432 Hz (自然调谐)</option>
+        </select>
+      </div>
+
+      <div class="control-item">
+        <label for="gateRange">噪音门限:</label>
+        <input type="range" id="gateRange" min="0.005" max="0.1" step="0.002" value="0.02" title="过滤麦克风环境底噪">
+        <span id="gateVal">2.0%</span>
+      </div>
+
+      <div class="control-item">
+        <label for="toneType">参考音色:</label>
+        <select id="toneType">
+          <option value="sine" selected>正弦波 (纯音)</option>
+          <option value="triangle">三角波 (柔和)</option>
+          <option value="sawtooth">锯齿波 (明亮)</option>
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <!-- 录音完成浮动吐司通知 -->
+  <div class="toast-notice" id="toastNotice">
+    <span style="font-size:1.3rem;">🎉</span>
+    <div class="toast-content" id="toastText">录音已保存！时长 00:15，达标率 <strong>88%</strong></div>
+    <button class="btn btn-primary" id="toastActionBtn" style="padding: 4px 12px; font-size: 0.78rem;">
+      前往回放中心 &rarr;
+    </button>
+  </div>
+
+  <!-- 主视图容器 -->
+  <main class="view-container">
+
+    <!-- =========================================================
+         页面 1: 实时音准训练视图 (Live Pitch View)
+         ========================================================= -->
+    <section class="view-page active" id="pageTrainer">
+      <!-- 快捷操作栏 -->
+      <div class="trainer-actions-bar">
+        <button class="btn btn-primary" id="startBtn">
+          <span id="startIcon">🎤</span>
+          <span id="startText">开始检测</span>
+        </button>
+
+        <button class="btn btn-record" id="recordBtn" title="同步录制麦克风原声与音高时间序列">
+          <span class="record-indicator" id="recordDot"></span>
+          <span id="recordText">开始录制</span>
+          <span id="recordTimer" style="display:none; font-variant-numeric:tabular-nums; margin-left:2px;">00:00</span>
+        </button>
+
+        <button class="btn" id="freezeBtn">
+          <span id="freezeIcon">⏸️</span>
+          <span id="freezeText">暂停冻结</span>
+        </button>
+
+        <button class="btn" id="clearBtn" title="清空当前实时波形">
+          <span>🗑️</span> 清屏
+        </button>
+      </div>
+
+      <!-- 实时仪表盘 -->
+      <div class="dashboard">
+        <div class="note-display">
+          <div class="note-name" id="mainNote">--</div>
+          <div class="note-meta">
+            <div class="freq-value" id="mainFreq">0.0 Hz</div>
+            <div class="target-freq" id="targetFreq">目标: -- Hz</div>
+          </div>
+        </div>
+
+        <div class="tuner-meter-container">
+          <div class="cents-value-badge" id="centsBadge">0 cents</div>
+          <div class="meter-track-wrapper">
+            <div class="meter-perfect-zone"></div>
+            <div class="meter-ticks">
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick center"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+              <div class="meter-tick"></div>
+            </div>
+            <div class="meter-needle" id="meterNeedle"></div>
+          </div>
+          <div class="meter-labels">
+            <span>-50 (偏低)</span>
+            <span>-25</span>
+            <span style="color: var(--perfect); font-weight:600;">0 (完美音准)</span>
+            <span>+25</span>
+            <span>+50 (偏高)</span>
+          </div>
+        </div>
+
+        <div class="dashboard-right">
+          <div class="vu-meter-box">
+            <div class="vu-label">
+              <span>麦克风音量 (RMS)</span>
+              <span id="volumePercent">0%</span>
+            </div>
+            <div class="vu-bar-bg">
+              <div class="vu-bar-fill" id="vuFill"></div>
+              <div class="vu-gate-marker" id="vuGateMarker" style="left: 20%;"></div>
+            </div>
+          </div>
+
+          <button class="btn" id="playTargetBtn" style="font-size:0.75rem; padding: 4px 10px;" title="发声当前唱出的目标标准音">
+            <span>🔊</span> 听当前目标音
+          </button>
+        </div>
+      </div>
+
+      <!-- 实时 Canvas 区域 -->
+      <div class="canvas-wrapper">
+        <canvas id="pianoCanvas"></canvas>
+        <canvas id="rollCanvas"></canvas>
+        <div class="freeze-banner" id="freezeBanner">已暂停回看</div>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         页面 2: 独立录音与回放中心视图 (Studio View)
+         ========================================================= -->
+    <section class="view-page" id="pageStudio">
+      <div class="studio-page">
+        <!-- 左侧录音历史列表栏 -->
+        <aside class="studio-sidebar">
+          <div class="sidebar-header">
+            <div>
+              <h2>📁 录音列表 <span class="nav-badge" id="sidebarRecordBadge">0</span></h2>
+              <div id="storageStatusText" style="font-size:0.68rem; color:#10b981; margin-top:2px; display:flex; align-items:center; gap:4px;">
+                <span>●</span> 正在检测存储模式...
+              </div>
+            </div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="syncToRouterBtn" style="display:none; font-size:0.75rem; padding: 4px 8px;" title="将本地全部录音一键推送到路由器 192.168.0.1">
+                ☁️ 一键同步
+              </button>
+              <button class="btn" id="exportRecordsBtn" style="font-size:0.75rem; padding: 4px 8px;" title="导出全部录音为单个备份文件">
+                📤 导出
+              </button>
+              <button class="btn" id="importRecordsBtn" style="font-size:0.75rem; padding: 4px 8px;" title="从备份文件导入并同步到当前存储">
+                📥 导入
+              </button>
+              <input type="file" id="importFileInput" accept=".json,application/json" style="display:none;">
+              <button class="btn" id="clearAllRecordsBtn" style="font-size:0.75rem; padding: 4px 8px;" title="清空全部录音">
+                清空
+              </button>
+            </div>
+          </div>
+          <div class="sidebar-list" id="sidebarList">
+            <div class="empty-placeholder">
+              <div style="font-size:2.5rem; opacity:0.6;">🎙️</div>
+              <p>暂无录音记录</p>
+              <button class="btn btn-primary" id="goRecordBtn" style="font-size:0.8rem; margin-top:4px;">
+                去录制一段演唱
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- 右侧回放主舞台 -->
+        <div class="studio-main">
+          <!-- 播放控制栏 -->
+          <div class="studio-player-bar">
+            <div class="playback-info-box">
+              <button class="btn btn-primary" id="playbackToggleBtn">
+                <span id="playbackPlayIcon">▶️</span>
+                <span id="playbackPlayText">播放</span>
+              </button>
+              <div class="playback-main-note" id="pbMainNote">--</div>
+              <div class="playback-meta-box">
+                <div id="pbFreq">0.0 Hz (0 cents)</div>
+                <div id="pbRecordTitle" style="color:var(--text); font-weight:600;">请选择左侧录音卡片</div>
+              </div>
+            </div>
+
+            <!-- 进度条 -->
+            <div class="playback-slider-box">
+              <input type="range" class="playback-slider" id="playbackSlider" min="0" max="100" step="0.05" value="0">
+              <div class="playback-time-badge" id="playbackTimeBadge">00:00 / 00:00</div>
+            </div>
+
+            <!-- 倍速 -->
+            <div class="control-item" style="padding: 4px 8px;">
+              <label for="pbSpeed">倍速:</label>
+              <select id="pbSpeed">
+                <option value="0.5">0.5x</option>
+                <option value="0.75">0.75x</option>
+                <option value="1.0" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+              </select>
+            </div>
+
+            <button class="btn" id="pbDownloadBtn" title="下载原声音频">
+              <span>💾</span> 下载音频
+            </button>
+          </div>
+
+          <!-- 回放 Canvas 区域 -->
+          <div class="studio-canvas-wrapper">
+            <canvas id="playbackPianoCanvas"></canvas>
+            <canvas id="playbackRollCanvas"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- 底部通用状态栏 -->
+  <footer>
+    <div class="key-tip">
+      <span>💡 点击琴键发标准音</span>
+      <span>拖动画布浏览音域</span>
+      <span>空格键: <span class="key-badge">Space</span> 暂停/播放</span>
+    </div>
+    <div id="statusInfo">就绪 (请点击“开始检测”或“开始录制”)</div>
+  </footer>
+
+  <!-- 隐藏的原声音频播放器 -->
+  <audio id="playbackAudio" preload="auto"></audio>
+
+  <script>
+    /* ==========================================================================
+       1. 乐理常数与音高转换工具
+       ========================================================================== */
+    const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    let a4Frequency = 440;
+
+    const MIN_MIDI = 36; // C2 (约 65.4 Hz)
+    const MAX_MIDI = 84; // C6 (约 1046.5 Hz)
+    const TOTAL_KEYS = MAX_MIDI - MIN_MIDI + 1;
+
+    function isBlackKey(midi) {
+      const semitone = midi % 12;
+      return semitone === 1 || semitone === 3 || semitone === 6 || semitone === 8 || semitone === 10;
+    }
+
+    function midiToFreq(midi, a4 = a4Frequency) {
+      return a4 * Math.pow(2, (midi - 69) / 12);
+    }
+
+    function freqToMidi(freq, a4 = a4Frequency) {
+      return 69 + 12 * Math.log2(freq / a4);
+    }
+
+    function getNoteDetails(freq, a4 = a4Frequency) {
+      if (freq <= 0 || !isFinite(freq)) return null;
+      const exactMidi = freqToMidi(freq, a4);
+      const nearestMidi = Math.round(exactMidi);
+      const semitone = ((nearestMidi % 12) + 12) % 12;
+      const octave = Math.floor(nearestMidi / 12) - 1;
+      const noteName = NOTE_NAMES[semitone] + octave;
+      const targetFreq = midiToFreq(nearestMidi, a4);
+      const cents = Math.round((exactMidi - nearestMidi) * 100);
+
+      return {
+        freq,
+        exactMidi,
+        nearestMidi,
+        noteName,
+        targetFreq,
+        cents
+      };
+    }
+
+    function formatTimeSec(seconds) {
+      const s = Math.floor(seconds || 0);
+      const mins = Math.floor(s / 60);
+      const secs = s % 60;
+      return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+
+    /* ==========================================================================
+       2. YIN 基频检测算法
+       ========================================================================== */
+    function yinPitch(buffer, sampleRate, threshold = 0.12) {
+      const bufferSize = buffer.length;
+      const halfSize = Math.floor(bufferSize / 2);
+      const yinBuffer = new Float32Array(halfSize);
+
+      for (let tau = 0; tau < halfSize; tau++) {
+        let sum = 0;
+        for (let i = 0; i < halfSize; i++) {
+          const delta = buffer[i] - buffer[i + tau];
+          sum += delta * delta;
+        }
+        yinBuffer[tau] = sum;
+      }
+
+      yinBuffer[0] = 1;
+      let runningSum = 0;
+      for (let tau = 1; tau < halfSize; tau++) {
+        runningSum += yinBuffer[tau];
+        yinBuffer[tau] = (yinBuffer[tau] * tau) / runningSum;
+      }
+
+      let tauBest = -1;
+      for (let tau = 2; tau < halfSize; tau++) {
+        if (yinBuffer[tau] < threshold) {
+          while (tau + 1 < halfSize && yinBuffer[tau + 1] < yinBuffer[tau]) {
+            tau++;
+          }
+          tauBest = tau;
+          break;
+        }
+      }
+
+      if (tauBest === -1) {
+        let minVal = 1;
+        for (let tau = 2; tau < halfSize; tau++) {
+          if (yinBuffer[tau] < minVal) {
+            minVal = yinBuffer[tau];
+            tauBest = tau;
+          }
+        }
+        if (minVal > 0.35) return -1;
+      }
+
+      let betterTau = tauBest;
+      if (tauBest > 0 && tauBest < halfSize - 1) {
+        const s0 = yinBuffer[tauBest - 1];
+        const s1 = yinBuffer[tauBest];
+        const s2 = yinBuffer[tauBest + 1];
+        const adjustment = (s2 - s0) / (2 * (2 * s1 - s2 - s0));
+        if (Math.abs(adjustment) < 1) {
+          betterTau = tauBest + adjustment;
+        }
+      }
+
+      const frequency = sampleRate / betterTau;
+      if (frequency >= 55 && frequency <= 1250) {
+        return frequency;
+      }
+      return -1;
+    }
+
+    function calculateRMS(buffer) {
+      let sum = 0;
+      for (let i = 0; i < buffer.length; i++) {
+        sum += buffer[i] * buffer[i];
+      }
+      return Math.sqrt(sum / buffer.length);
+    }
+
+    /* ==========================================================================
+       3. Web Audio 模块与发声器
+       ========================================================================== */
+    let audioCtx = null;
+    let micStream = null;
+    let analyserNode = null;
+    let audioDataBuffer = null;
+    let isRunning = false;
+    let isFrozen = false;
+    let noiseGateThreshold = 0.02;
+
+    let activeOscillator = null;
+    let activeGainNode = null;
+
+    function playTone(freq, type = 'sine', duration = 1.2) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+
+      stopTone();
+
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+      const now = audioCtx.currentTime;
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(0.25, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.start(now);
+      osc.stop(now + duration);
+
+      activeOscillator = osc;
+      activeGainNode = gain;
+    }
+
+    function stopTone() {
+      if (activeOscillator) {
+        try {
+          activeOscillator.stop();
+          activeOscillator.disconnect();
+        } catch (e) {}
+        activeOscillator = null;
+      }
+    }
+
+    async function startAudio() {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: 1
+          }
+        });
+
+        const micSource = audioCtx.createMediaStreamSource(micStream);
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 2048;
+        analyserNode.smoothingTimeConstant = 0.1;
+
+        micSource.connect(analyserNode);
+        audioDataBuffer = new Float32Array(analyserNode.fftSize);
+
+        isRunning = true;
+        document.getElementById('startBtn').classList.add('btn-danger');
+        document.getElementById('startIcon').textContent = '⏹️';
+        document.getElementById('startText').textContent = '停止检测';
+        document.getElementById('statusInfo').textContent = '实时拾音检测中...';
+        return true;
+      } catch (err) {
+        alert('无法访问麦克风: ' + err.message + '\n请检查麦克风权限或 HTTPS/localhost 环境。');
+        console.error(err);
+        return false;
+      }
+    }
+
+    function stopAudio() {
+      if (isRecording) {
+        stopRecording();
+      }
+      isRunning = false;
+      if (micStream) {
+        micStream.getTracks().forEach(track => track.stop());
+        micStream = null;
+      }
+      document.getElementById('startBtn').classList.remove('btn-danger');
+      document.getElementById('startIcon').textContent = '🎤';
+      document.getElementById('startText').textContent = '开始检测';
+      document.getElementById('statusInfo').textContent = '检测已停止';
+      resetDashboard();
+    }
+
+    /* ==========================================================================
+       4. 仪表盘 UI 更新
+       ========================================================================== */
+    const mainNoteEl = document.getElementById('mainNote');
+    const mainFreqEl = document.getElementById('mainFreq');
+    const targetFreqEl = document.getElementById('targetFreq');
+    const centsBadge = document.getElementById('centsBadge');
+    const meterNeedle = document.getElementById('meterNeedle');
+    const vuFill = document.getElementById('vuFill');
+    const volumePercent = document.getElementById('volumePercent');
+    const vuGateMarker = document.getElementById('vuGateMarker');
+    const freezeBanner = document.getElementById('freezeBanner');
+
+    let currentTargetMidi = 60; // 默认 C4
+
+    function resetDashboard() {
+      mainNoteEl.textContent = '--';
+      mainNoteEl.style.color = 'var(--text-muted)';
+      mainNoteEl.style.textShadow = 'none';
+      mainFreqEl.textContent = '0.0 Hz';
+      targetFreqEl.textContent = '目标: -- Hz';
+      centsBadge.textContent = '0 cents';
+      centsBadge.style.color = 'var(--text-muted)';
+      centsBadge.style.borderColor = 'var(--card-border)';
+      meterNeedle.style.left = '50%';
+      meterNeedle.style.background = 'var(--text-muted)';
+      meterNeedle.style.boxShadow = 'none';
+      vuFill.style.width = '0%';
+      volumePercent.textContent = '0%';
+    }
+
+    function updateDashboard(details, rms) {
+      const rmsPct = Math.min(100, Math.round(rms * 400));
+      vuFill.style.width = `${rmsPct}%`;
+      volumePercent.textContent = `${rmsPct}%`;
+
+      if (!details) {
+        mainNoteEl.style.color = 'var(--text-muted)';
+        mainNoteEl.style.textShadow = 'none';
+        return;
+      }
+
+      currentTargetMidi = details.nearestMidi;
+      mainNoteEl.textContent = details.noteName;
+      mainFreqEl.textContent = `${details.freq.toFixed(1)} Hz`;
+      targetFreqEl.textContent = `目标: ${details.targetFreq.toFixed(1)} Hz`;
+
+      const cents = details.cents;
+      const absCents = Math.abs(cents);
+
+      const clampedCents = Math.max(-50, Math.min(50, cents));
+      const needlePosPercent = ((clampedCents + 50) / 100) * 100;
+      meterNeedle.style.left = `${needlePosPercent}%`;
+
+      let color = 'var(--danger)';
+      if (absCents <= 5) {
+        color = 'var(--perfect)';
+      } else if (absCents <= 15) {
+        color = 'var(--good)';
+      } else if (absCents <= 28) {
+        color = 'var(--warning)';
+      }
+
+      const sign = cents > 0 ? '+' : '';
+      centsBadge.textContent = `${sign}${cents} cents`;
+      centsBadge.style.color = color;
+      centsBadge.style.borderColor = color;
+
+      mainNoteEl.style.color = color;
+      mainNoteEl.style.textShadow = absCents <= 5 ? `0 0 25px ${color}` : 'none';
+
+      meterNeedle.style.background = color;
+      meterNeedle.style.boxShadow = `0 0 10px ${color}`;
+    }
+
+    /* ==========================================================================
+       5. 页面 Tab 导航逻辑
+       ========================================================================== */
+    const tabTrainer = document.getElementById('tabTrainer');
+    const tabStudio = document.getElementById('tabStudio');
+    const pageTrainer = document.getElementById('pageTrainer');
+    const pageStudio = document.getElementById('pageStudio');
+    let currentTab = 'trainer';
+
+    function switchTab(tab) {
+      currentTab = tab;
+      if (tab === 'trainer') {
+        tabTrainer.classList.add('active');
+        tabStudio.classList.remove('active');
+        pageTrainer.classList.add('active');
+        pageStudio.classList.remove('active');
+        resizeLiveCanvases();
+      } else {
+        tabStudio.classList.add('active');
+        tabTrainer.classList.remove('active');
+        pageStudio.classList.add('active');
+        pageTrainer.classList.remove('active');
+        resizeStudioCanvases();
+        // 如果有选中的录音，重绘
+        if (currentPlaybackRecord) {
+          drawStudioPlayback();
+        }
+      }
+    }
+
+    tabTrainer.addEventListener('click', () => switchTab('trainer'));
+    tabStudio.addEventListener('click', () => switchTab('studio'));
+    document.getElementById('brandHomeBtn').addEventListener('click', () => switchTab('trainer'));
+    document.getElementById('goRecordBtn').addEventListener('click', () => switchTab('trainer'));
+
+    /* 吐司通知 */
+    const toastNotice = document.getElementById('toastNotice');
+    const toastText = document.getElementById('toastText');
+    const toastActionBtn = document.getElementById('toastActionBtn');
+    let toastTimeout = null;
+
+    function showToast(html, onAction) {
+      toastText.innerHTML = html;
+      toastNotice.classList.add('show');
+      toastActionBtn.onclick = () => {
+        toastNotice.classList.remove('show');
+        if (onAction) onAction();
+      };
+      clearTimeout(toastTimeout);
+      toastTimeout = setTimeout(() => {
+        toastNotice.classList.remove('show');
+      }, 6000);
+    }
+
+    /* ==========================================================================
+       6. 录音与持久化存储模块 (Server SQLite API + IndexedDB 离线降级 + 导出导入)
+       ========================================================================== */
+    const DB_NAME = 'PitchTrainerDB';
+    const DB_VERSION = 1;
+    const STORE_NAME = 'recordings';
+    let useServerStorage = false;
+    const storageStatusText = document.getElementById('storageStatusText');
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = reader.result || '';
+          const idx = result.indexOf(',');
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function base64ToBlob(b64, mimeType) {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mimeType || 'audio/webm' });
+    }
+
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveRecordToDB(record) {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const dataToSave = {
+          id: record.id,
+          timeStr: record.timeStr,
+          durationSec: record.durationSec,
+          audioBlob: record.audioBlob,
+          mimeType: record.mimeType,
+          frames: record.frames,
+          stats: record.stats,
+          createdAt: record.createdAt || Date.now()
+        };
+        tx.objectStore(STORE_NAME).put(dataToSave);
+      } catch (err) {
+        console.warn('IndexedDB 保存失败:', err);
+      }
+    }
+
+    async function deleteRecordFromDB(id) {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+      } catch (err) {
+        console.warn('IndexedDB 删除失败:', err);
+      }
+    }
+
+    async function clearAllRecordsFromDB() {
+      try {
+        const db = await openDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).clear();
+      } catch (err) {
+        console.warn('IndexedDB 清空失败:', err);
+      }
+    }
+
+    async function loadAllRecordsFromDB() {
+      try {
+        const db = await openDB();
+        return new Promise((resolve) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const store = tx.objectStore(STORE_NAME);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const records = (req.result || []).map(item => {
+              return {
+                ...item,
+                audioUrl: URL.createObjectURL(item.audioBlob)
+              };
+            });
+            records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            resolve(records);
+          };
+          req.onerror = () => resolve([]);
+        });
+      } catch (err) {
+        console.warn('IndexedDB 读取失败:', err);
+        return [];
+      }
+    }
+
+    async function checkServerStorage() {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (!res.ok) return false;
+        const data = await res.json();
+        return data && data.status === 'ok';
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function saveRecordToServer(record) {
+      if (!useServerStorage) return false;
+      try {
+        const audioBase64 = await blobToBase64(record.audioBlob);
+        const res = await fetch('/api/recordings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: record.id,
+            timeStr: record.timeStr,
+            durationSec: record.durationSec,
+            mimeType: record.mimeType,
+            frames: record.frames,
+            stats: record.stats,
+            createdAt: record.createdAt || Date.now(),
+            audioBase64
+          })
+        });
+        if (!res.ok) return false;
+        const info = await res.json();
+        if (info && info.audioUrl) {
+          record.audioUrl = info.audioUrl;
+        }
+        return true;
+      } catch (err) {
+        console.warn('服务器保存失败:', err);
+        return false;
+      }
+    }
+
+    async function loadAllRecordsFromServer() {
+      try {
+        const res = await fetch('/api/recordings', { cache: 'no-store' });
+        if (!res.ok) return [];
+        const data = await res.json();
+        return (data && data.recordings) || [];
+      } catch (err) {
+        console.warn('服务器读取失败:', err);
+        return [];
+      }
+    }
+
+    async function deleteRecordFromServer(id) {
+      if (!useServerStorage) return;
+      try {
+        await fetch(`/api/recordings/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch (err) {
+        console.warn('服务器删除失败:', err);
+      }
+    }
+
+    async function clearAllRecordsFromServer() {
+      if (!useServerStorage) return;
+      try {
+        await fetch('/api/recordings', { method: 'DELETE' });
+      } catch (err) {
+        console.warn('服务器清空失败:', err);
+      }
+    }
+
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+    let recordingStartTime = 0;
+    let recordingTimerInterval = null;
+    let recordedFrames = [];
+    const recordingsHistory = [];
+
+    const recordBtn = document.getElementById('recordBtn');
+    const recordText = document.getElementById('recordText');
+    const recordTimer = document.getElementById('recordTimer');
+    const navRecordCount = document.getElementById('navRecordCount');
+    const sidebarRecordBadge = document.getElementById('sidebarRecordBadge');
+    const sidebarList = document.getElementById('sidebarList');
+
+    async function toggleRecording() {
+      if (isRecording) {
+        stopRecording();
+      } else {
+        await startRecording();
+      }
+    }
+
+    async function startRecording() {
+      if (!isRunning || !micStream) {
+        const ok = await startAudio();
+        if (!ok) return;
+      }
+
+      recordedChunks = [];
+      recordedFrames = [];
+
+      let mimeType = 'audio/webm';
+      if (typeof MediaRecorder.isTypeSupported === 'function') {
+        if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+          mimeType = 'audio/webm;codecs=opus';
+        } else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
+          mimeType = 'audio/ogg;codecs=opus';
+        }
+      }
+
+      try {
+        mediaRecorder = new MediaRecorder(micStream, { mimeType });
+      } catch (e) {
+        mediaRecorder = new MediaRecorder(micStream);
+      }
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          recordedChunks.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        handleRecordingComplete();
+      };
+
+      mediaRecorder.start(100);
+      isRecording = true;
+      recordingStartTime = performance.now();
+
+      recordBtn.classList.add('recording');
+      recordText.textContent = '停止录制';
+      recordTimer.style.display = 'inline-block';
+      recordTimer.textContent = '00:00';
+
+      clearInterval(recordingTimerInterval);
+      recordingTimerInterval = setInterval(() => {
+        const elapsed = (performance.now() - recordingStartTime) / 1000;
+        recordTimer.textContent = formatTimeSec(elapsed);
+      }, 1000);
+
+      document.getElementById('statusInfo').textContent = '🔴 正在录制演唱音频与音高序列...';
+    }
+
+    function stopRecording() {
+      if (!isRecording) return;
+      isRecording = false;
+      clearInterval(recordingTimerInterval);
+
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+
+      recordBtn.classList.remove('recording');
+      recordText.textContent = '开始录制';
+      recordTimer.style.display = 'none';
+      document.getElementById('statusInfo').textContent = '录制已完成，正在生成分析报告...';
+    }
+
+    function handleRecordingComplete() {
+      const durationSec = (performance.now() - recordingStartTime) / 1000;
+      if (durationSec < 0.5) {
+        document.getElementById('statusInfo').textContent = '录制时间过短，已舍弃';
+        return;
+      }
+
+      const mime = mediaRecorder.mimeType || 'audio/webm';
+      const audioBlob = new Blob(recordedChunks, { type: mime });
+      const audioUrl = URL.createObjectURL(audioBlob);
+
+      const validFrames = recordedFrames.filter(f => f.hasPitch);
+      let avgCents = 0;
+      let inTunePercent = 0;
+      let minMidi = 999;
+      let maxMidi = -1;
+      let minNoteName = '--';
+      let maxNoteName = '--';
+
+      if (validFrames.length > 0) {
+        let sumCents = 0;
+        let inTuneCount = 0;
+
+        validFrames.forEach(f => {
+          sumCents += Math.abs(f.cents);
+          if (Math.abs(f.cents) <= 15) inTuneCount++;
+
+          if (f.nearestMidi < minMidi) {
+            minMidi = f.nearestMidi;
+            minNoteName = f.noteName;
+          }
+          if (f.nearestMidi > maxMidi) {
+            maxMidi = f.nearestMidi;
+            maxNoteName = f.noteName;
+          }
+        });
+
+        avgCents = (sumCents / validFrames.length).toFixed(1);
+        inTunePercent = Math.round((inTuneCount / validFrames.length) * 100);
+      }
+
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+      const recordItem = {
+        id: 'rec_' + Date.now(),
+        timeStr: timeStr,
+        durationSec: durationSec,
+        audioBlob: audioBlob,
+        audioUrl: audioUrl,
+        mimeType: mime,
+        frames: recordedFrames,
+        createdAt: Date.now(),
+        stats: {
+          validCount: validFrames.length,
+          avgCents: avgCents,
+          inTunePercent: inTunePercent,
+          range: validFrames.length > 0 ? `${minNoteName} ~ ${maxNoteName}` : '--'
+        }
+      };
+
+      recordingsHistory.unshift(recordItem);
+      renderSidebarList();
+
+      // 本地 IndexedDB 持久化 + 如已连接后端则同步到路由器 SQLite
+      saveRecordToDB(recordItem);
+      if (useServerStorage) {
+        saveRecordToServer(recordItem);
+      }
+
+      // 自动选中这条新录音
+      selectRecordForPlayback(recordItem);
+
+      // 弹出显眼的 Toast 通知
+      showToast(
+        `录音已保存！时长 <strong>${formatTimeSec(durationSec)}</strong>，达标率 <strong>${inTunePercent}%</strong>`,
+        () => {
+          switchTab('studio');
+        }
+      );
+
+      document.getElementById('statusInfo').textContent = `录制已保存！可点击顶部【📁 录音与回放中心】查看完整音画回放`;
+    }
+
+    function renderSidebarList() {
+      const count = recordingsHistory.length;
+      navRecordCount.textContent = count;
+      sidebarRecordBadge.textContent = count;
+
+      if (count === 0) {
+        sidebarList.innerHTML = `
+          <div class="empty-placeholder">
+            <div style="font-size:2.5rem; opacity:0.6;">🎙️</div>
+            <p>暂无录音记录</p>
+            <button class="btn btn-primary" onclick="switchTab('trainer')" style="font-size:0.8rem; margin-top:4px;">
+              去录制一段演唱
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      sidebarList.innerHTML = '';
+      recordingsHistory.forEach((rec, index) => {
+        const card = document.createElement('div');
+        const isCurrent = currentPlaybackRecord && currentPlaybackRecord.id === rec.id;
+        card.className = `record-card ${isCurrent ? 'active' : ''}`;
+        card.id = `card_${rec.id}`;
+
+        const isGood = rec.stats.inTunePercent >= 70;
+        card.innerHTML = `
+          <div class="card-top">
+            <div class="card-title">🎵 录音 #${recordingsHistory.length - index} &bull; ${rec.timeStr}</div>
+            <div class="card-duration">${formatTimeSec(rec.durationSec)}</div>
+          </div>
+          <div class="card-stats">
+            <div class="stat-pill ${isGood ? 'success' : ''}">🎯 达标率: <strong>${rec.stats.inTunePercent}%</strong></div>
+            <div class="stat-pill">📐 偏差: <strong>±${rec.stats.avgCents} cents</strong></div>
+            <div class="stat-pill">🎹 音域: <strong>${rec.stats.range}</strong></div>
+          </div>
+          <div class="card-actions">
+            <button class="card-btn card-btn-primary" onclick="event.stopPropagation(); playRecord('${rec.id}')">
+              <span>▶️</span> 播放
+            </button>
+            <button class="card-btn" onclick="event.stopPropagation(); downloadAudio('${rec.id}')">
+              <span>💾</span> 下载
+            </button>
+            <button class="card-btn card-btn-danger" onclick="event.stopPropagation(); deleteRecord('${rec.id}')">
+              <span>🗑️</span> 删除
+            </button>
+          </div>
+        `;
+
+        card.addEventListener('click', () => {
+          selectRecordForPlayback(rec);
+        });
+
+        sidebarList.appendChild(card);
+      });
+    }
+
+    window.downloadAudio = function(id) {
+      const rec = recordingsHistory.find(r => r.id === id);
+      if (!rec) return;
+      const ext = rec.mimeType.includes('ogg') ? 'ogg' : 'webm';
+      const a = document.createElement('a');
+      a.href = rec.audioUrl;
+      a.download = `Pitch_Record_${rec.timeStr.replace(/:/g, '-')}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    };
+
+    window.deleteRecord = function(id) {
+      const idx = recordingsHistory.findIndex(r => r.id === id);
+      if (idx !== -1) {
+        if (currentPlaybackRecord && currentPlaybackRecord.id === id) {
+          playbackAudio.pause();
+          playbackAudio.src = '';
+          currentPlaybackRecord = null;
+          resetPlaybackUI();
+        }
+        if (recordingsHistory[idx].audioUrl && recordingsHistory[idx].audioUrl.startsWith('blob:')) {
+          URL.revokeObjectURL(recordingsHistory[idx].audioUrl);
+        }
+        recordingsHistory.splice(idx, 1);
+        deleteRecordFromDB(id);
+        deleteRecordFromServer(id);
+        renderSidebarList();
+      }
+    };
+
+    document.getElementById('clearAllRecordsBtn').addEventListener('click', () => {
+      if (recordingsHistory.length === 0) return;
+      if (confirm('确认清空所有录音记录吗？')) {
+        playbackAudio.pause();
+        playbackAudio.src = '';
+        currentPlaybackRecord = null;
+        recordingsHistory.forEach(r => {
+          if (r.audioUrl && r.audioUrl.startsWith('blob:')) URL.revokeObjectURL(r.audioUrl);
+        });
+        recordingsHistory.length = 0;
+        clearAllRecordsFromDB();
+        clearAllRecordsFromServer();
+        renderSidebarList();
+        resetPlaybackUI();
+      }
+    });
+
+    // 导出全部录音为单个 JSON 备份文件（含音频与音高序列）
+    document.getElementById('exportRecordsBtn').addEventListener('click', async () => {
+      if (recordingsHistory.length === 0) {
+        alert('当前没有可导出的录音记录。');
+        return;
+      }
+      const exported = [];
+      for (const rec of recordingsHistory) {
+        let blob = rec.audioBlob;
+        if (!blob && rec.audioUrl) {
+          const resp = await fetch(rec.audioUrl);
+          blob = await resp.blob();
+        }
+        const audioBase64 = blob ? await blobToBase64(blob) : '';
+        exported.push({
+          id: rec.id,
+          timeStr: rec.timeStr,
+          durationSec: rec.durationSec,
+          mimeType: rec.mimeType,
+          frames: rec.frames,
+          stats: rec.stats,
+          createdAt: rec.createdAt || Date.now(),
+          audioBase64
+        });
+      }
+      const bundle = new Blob([JSON.stringify({ version: 1, recordings: exported })], { type: 'application/json' });
+      const url = URL.createObjectURL(bundle);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pitch_recordings_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    // 导入备份文件并同步到当前存储（服务器 SQLite + 本地 IndexedDB）
+    const importFileInput = document.getElementById('importFileInput');
+    document.getElementById('importRecordsBtn').addEventListener('click', () => {
+      importFileInput.click();
+    });
+
+    importFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const data = JSON.parse(text);
+        const list = Array.isArray(data.recordings) ? data.recordings : [];
+        if (list.length === 0) {
+          alert('备份文件中没有找到录音记录。');
+          return;
+        }
+        let importedCount = 0;
+        for (const item of list) {
+          if (!item.id || !item.audioBase64) continue;
+          const blob = base64ToBlob(item.audioBase64, item.mimeType);
+          const rec = {
+            id: item.id,
+            timeStr: item.timeStr || '--:--:--',
+            durationSec: item.durationSec || 0,
+            mimeType: item.mimeType || 'audio/webm',
+            audioBlob: blob,
+            audioUrl: URL.createObjectURL(blob),
+            frames: item.frames || [],
+            stats: item.stats || { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' },
+            createdAt: item.createdAt || Date.now()
+          };
+          await saveRecordToDB(rec);
+          if (useServerStorage) {
+            await saveRecordToServer(rec);
+          }
+          const existingIdx = recordingsHistory.findIndex(r => r.id === rec.id);
+          if (existingIdx >= 0) recordingsHistory[existingIdx] = rec;
+          else recordingsHistory.push(rec);
+          importedCount++;
+        }
+        recordingsHistory.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        renderSidebarList();
+        if (recordingsHistory.length > 0 && !currentPlaybackRecord) {
+          selectRecordForPlayback(recordingsHistory[0]);
+        }
+        alert(`成功导入并同步了 ${importedCount} 条录音记录！`);
+      } catch (err) {
+        alert('导入失败: ' + err.message);
+      } finally {
+        importFileInput.value = '';
+      }
+    });
+
+    /* ==========================================================================
+       7. 录音中心音画同步回放舞台 (Studio Playback Engine)
+       ========================================================================== */
+    let currentPlaybackRecord = null;
+    const playbackAudio = document.getElementById('playbackAudio');
+    const playbackToggleBtn = document.getElementById('playbackToggleBtn');
+    const playbackPlayIcon = document.getElementById('playbackPlayIcon');
+    const playbackPlayText = document.getElementById('playbackPlayText');
+    const playbackSlider = document.getElementById('playbackSlider');
+    const playbackTimeBadge = document.getElementById('playbackTimeBadge');
+    const pbMainNote = document.getElementById('pbMainNote');
+    const pbFreq = document.getElementById('pbFreq');
+    const pbRecordTitle = document.getElementById('pbRecordTitle');
+    const pbSpeed = document.getElementById('pbSpeed');
+    const pbDownloadBtn = document.getElementById('pbDownloadBtn');
+
+    function resetPlaybackUI() {
+      pbMainNote.textContent = '--';
+      pbMainNote.style.color = 'var(--text-muted)';
+      pbFreq.textContent = '0.0 Hz (0 cents)';
+      pbRecordTitle.textContent = '请选择左侧录音卡片';
+      playbackTimeBadge.textContent = '00:00 / 00:00';
+      playbackSlider.value = 0;
+      playbackSlider.max = 100;
+      playbackPlayIcon.textContent = '▶️';
+      playbackPlayText.textContent = '播放';
+    }
+
+    function selectRecordForPlayback(rec) {
+      currentPlaybackRecord = rec;
+      renderSidebarList();
+
+      pbRecordTitle.textContent = `录音 &bull; ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
+      playbackAudio.src = rec.audioUrl;
+      playbackAudio.playbackRate = parseFloat(pbSpeed.value);
+      playbackAudio.currentTime = 0;
+      playbackSlider.value = 0;
+      playbackSlider.max = rec.durationSec;
+      playbackTimeBadge.textContent = `00:00 / ${formatTimeSec(rec.durationSec)}`;
+
+      pbDownloadBtn.onclick = () => downloadAudio(rec.id);
+
+      drawStudioPlayback();
+    }
+
+    window.playRecord = function(id) {
+      const rec = recordingsHistory.find(r => r.id === id);
+      if (!rec) return;
+      selectRecordForPlayback(rec);
+      playbackAudio.play();
+      playbackPlayIcon.textContent = '⏸️';
+      playbackPlayText.textContent = '暂停';
+    };
+
+    playbackToggleBtn.addEventListener('click', () => {
+      if (!currentPlaybackRecord) {
+        if (recordingsHistory.length > 0) {
+          selectRecordForPlayback(recordingsHistory[0]);
+        } else {
+          alert('暂无录音，请先在“实时训练”中录制一段演唱');
+          return;
+        }
+      }
+
+      if (playbackAudio.paused) {
+        playbackAudio.play();
+        playbackPlayIcon.textContent = '⏸️';
+        playbackPlayText.textContent = '暂停';
+      } else {
+        playbackAudio.pause();
+        playbackPlayIcon.textContent = '▶️';
+        playbackPlayText.textContent = '继续';
+      }
+    });
+
+    playbackSlider.addEventListener('input', (e) => {
+      if (!currentPlaybackRecord) return;
+      const targetTime = parseFloat(e.target.value);
+      playbackAudio.currentTime = targetTime;
+      drawStudioPlayback();
+    });
+
+    pbSpeed.addEventListener('change', (e) => {
+      playbackAudio.playbackRate = parseFloat(e.target.value);
+    });
+
+    playbackAudio.addEventListener('ended', () => {
+      playbackPlayIcon.textContent = '▶️';
+      playbackPlayText.textContent = '重播';
+    });
+
+    /* ==========================================================================
+       8. 双套 Canvas 渲染引擎 (实时画布 + 回放专属画布)
+       ========================================================================== */
+    // 实时画布
+    const pianoCanvas = document.getElementById('pianoCanvas');
+    const pCtx = pianoCanvas.getContext('2d');
+    const rollCanvas = document.getElementById('rollCanvas');
+    const rCtx = rollCanvas.getContext('2d');
+
+    // 回放中心画布
+    const playbackPianoCanvas = document.getElementById('playbackPianoCanvas');
+    const pbPCtx = playbackPianoCanvas.getContext('2d');
+    const playbackRollCanvas = document.getElementById('playbackRollCanvas');
+    const pbRCtx = playbackRollCanvas.getContext('2d');
+
+    const pitchHistory = [];
+    const SCROLL_SPEED = 120;
+    let viewOffsetY = 0;
+    let isDraggingView = false;
+    let dragStartY = 0;
+    let startOffsetY = 0;
+    let visibleSemitones = 32;
+
+    // 回放视图的偏置
+    let pbViewOffsetY = 0;
+    let isPbDragging = false;
+    let pbDragStartY = 0;
+    let pbStartOffsetY = 0;
+
+    function resizeLiveCanvases() {
+      const container = rollCanvas.parentElement;
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+
+      pianoCanvas.width = 80 * window.devicePixelRatio;
+      pianoCanvas.height = h * window.devicePixelRatio;
+      pianoCanvas.style.width = '80px';
+      pianoCanvas.style.height = `${h}px`;
+
+      const rollWidth = w - 80;
+      rollCanvas.width = rollWidth * window.devicePixelRatio;
+      rollCanvas.height = h * window.devicePixelRatio;
+      rollCanvas.style.width = `${rollWidth}px`;
+      rollCanvas.style.height = `${h}px`;
+
+      pCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      rCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+
+    function resizeStudioCanvases() {
+      const container = playbackRollCanvas.parentElement;
+      if (!container) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+
+      playbackPianoCanvas.width = 80 * window.devicePixelRatio;
+      playbackPianoCanvas.height = h * window.devicePixelRatio;
+      playbackPianoCanvas.style.width = '80px';
+      playbackPianoCanvas.style.height = `${h}px`;
+
+      const rollWidth = w - 80;
+      playbackRollCanvas.width = rollWidth * window.devicePixelRatio;
+      playbackRollCanvas.height = h * window.devicePixelRatio;
+      playbackRollCanvas.style.width = `${rollWidth}px`;
+      playbackRollCanvas.style.height = `${h}px`;
+
+      pbPCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+      pbRCtx.scale(window.devicePixelRatio, window.devicePixelRatio);
+    }
+
+    window.addEventListener('resize', () => {
+      resizeLiveCanvases();
+      resizeStudioCanvases();
+    });
+
+    function midiToY(midi, canvasHeight, offset = viewOffsetY) {
+      const keyHeight = canvasHeight / visibleSemitones;
+      const centerMidi = 60 + offset;
+      const delta = centerMidi - midi;
+      return (canvasHeight / 2) + delta * keyHeight;
+    }
+
+    function yToMidi(y, canvasHeight, offset = viewOffsetY) {
+      const keyHeight = canvasHeight / visibleSemitones;
+      const centerMidi = 60 + offset;
+      const delta = (y - canvasHeight / 2) / keyHeight;
+      return centerMidi - delta;
+    }
+
+    // 绘制通用钢琴键
+    function renderPianoKeys(ctx, h, offset, targetMidi) {
+      ctx.clearRect(0, 0, 80, h);
+      const keyHeight = h / visibleSemitones;
+
+      for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
+        const yTop = midiToY(m + 0.5, h, offset);
+        const yBottom = midiToY(m - 0.5, h, offset);
+        const actualH = yBottom - yTop;
+
+        if (yBottom < -20 || yTop > h + 20) continue;
+
+        const isBlack = isBlackKey(m);
+        const isC = (m % 12 === 0);
+
+        if (isBlack) {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(0, yTop, 52, actualH);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+          ctx.strokeRect(0, yTop, 52, actualH);
+        } else {
+          ctx.fillStyle = isC ? '#f8fafc' : '#cbd5e1';
+          ctx.fillRect(0, yTop, 80, actualH);
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+          ctx.strokeRect(0, yTop, 80, actualH);
+        }
+
+        if (m === targetMidi) {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+          ctx.fillRect(0, yTop, 80, actualH);
+        }
+
+        const semitone = ((m % 12) + 12) % 12;
+        const octave = Math.floor(m / 12) - 1;
+        const name = NOTE_NAMES[semitone] + octave;
+
+        if (!isBlack || actualH > 14) {
+          ctx.font = isC ? 'bold 11px sans-serif' : '10px sans-serif';
+          ctx.fillStyle = isBlack ? '#94a3b8' : (isC ? '#1e1b4b' : '#475569');
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(name, isBlack ? 48 : 74, (yTop + yBottom) / 2);
+        }
+      }
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+      ctx.beginPath();
+      ctx.moveTo(79.5, 0);
+      ctx.lineTo(79.5, h);
+      ctx.stroke();
+    }
+
+    // 绘制实时波形
+    function drawLiveRoll(w, h, now) {
+      rCtx.clearRect(0, 0, w, h);
+
+      // 网格
+      for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
+        const y = midiToY(m, h, viewOffsetY);
+        if (y < -10 || y > h + 10) continue;
+
+        const isC = (m % 12 === 0);
+        const isBlack = isBlackKey(m);
+
+        if (isBlack) {
+          const yTop = midiToY(m + 0.5, h, viewOffsetY);
+          const yBottom = midiToY(m - 0.5, h, viewOffsetY);
+          rCtx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+          rCtx.fillRect(0, yTop, w, yBottom - yTop);
+        }
+
+        rCtx.beginPath();
+        rCtx.moveTo(0, y);
+        rCtx.lineTo(w, y);
+        if (isC) {
+          rCtx.strokeStyle = 'rgba(99, 102, 241, 0.35)';
+          rCtx.lineWidth = 1.5;
+        } else {
+          rCtx.strokeStyle = isBlack ? 'rgba(255, 255, 255, 0.03)' : 'rgba(255, 255, 255, 0.08)';
+          rCtx.lineWidth = 1;
+        }
+        rCtx.stroke();
+      }
+
+      // 实时音高曲线向左流动
+      const rightX = w - 20;
+      rCtx.lineCap = 'round';
+      rCtx.lineJoin = 'round';
+
+      let inSegment = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      for (let i = 0; i < pitchHistory.length; i++) {
+        const pt = pitchHistory[i];
+        const ageSec = (now - pt.time) / 1000;
+        const x = rightX - ageSec * SCROLL_SPEED;
+
+        if (x < -20) continue;
+
+        if (pt.hasPitch) {
+          const y = midiToY(pt.exactMidi, h, viewOffsetY);
+          const absCents = Math.abs(pt.cents);
+          let strokeColor = '#ef4444';
+          if (absCents <= 5) strokeColor = '#10b981';
+          else if (absCents <= 15) strokeColor = '#38bdf8';
+          else if (absCents <= 28) strokeColor = '#f59e0b';
+
+          if (!inSegment) {
+            inSegment = true;
+          } else {
+            rCtx.beginPath();
+            rCtx.moveTo(lastX, lastY);
+            rCtx.lineTo(x, y);
+            rCtx.strokeStyle = strokeColor;
+            rCtx.lineWidth = 4;
+            rCtx.stroke();
+          }
+
+          rCtx.beginPath();
+          rCtx.arc(x, y, 2.5, 0, Math.PI * 2);
+          rCtx.fillStyle = strokeColor;
+          rCtx.fill();
+
+          lastX = x;
+          lastY = y;
+        } else {
+          inSegment = false;
+        }
+      }
+
+      // 捕获光斑
+      if (pitchHistory.length > 0) {
+        const latest = pitchHistory[pitchHistory.length - 1];
+        if (latest.hasPitch && (now - latest.time < 150)) {
+          const currY = midiToY(latest.exactMidi, h, viewOffsetY);
+          rCtx.beginPath();
+          rCtx.arc(rightX, currY, 6, 0, Math.PI * 2);
+          rCtx.fillStyle = '#ffffff';
+          rCtx.shadowColor = '#38bdf8';
+          rCtx.shadowBlur = 12;
+          rCtx.fill();
+          rCtx.shadowBlur = 0;
+        }
+      }
+    }
+
+    // 绘制回放中心主舞台波形与指针
+    function drawStudioPlayback() {
+      const h = playbackPianoCanvas.clientHeight;
+      const w = playbackRollCanvas.clientWidth;
+      if (!h || !w) return;
+
+      renderPianoKeys(pbPCtx, h, pbViewOffsetY, currentTargetMidi);
+
+      pbRCtx.clearRect(0, 0, w, h);
+
+      // 背景音高网格
+      for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
+        const y = midiToY(m, h, pbViewOffsetY);
+        if (y < -10 || y > h + 10) continue;
+
+        const isC = (m % 12 === 0);
+        const isBlack = isBlackKey(m);
+
+        if (isBlack) {
+          const yTop = midiToY(m + 0.5, h, pbViewOffsetY);
+          const yBottom = midiToY(m - 0.5, h, pbViewOffsetY);
+          pbRCtx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+          pbRCtx.fillRect(0, yTop, w, yBottom - yTop);
+        }
+
+        pbRCtx.beginPath();
+        pbRCtx.moveTo(0, y);
+        pbRCtx.lineTo(w, y);
+        if (isC) {
+          pbRCtx.strokeStyle = 'rgba(99, 102, 241, 0.35)';
+          pbRCtx.lineWidth = 1.5;
+        } else {
+          pbRCtx.strokeStyle = isBlack ? 'rgba(255, 255, 255, 0.03)' : 'rgba(255, 255, 255, 0.08)';
+          pbRCtx.lineWidth = 1;
+        }
+        pbRCtx.stroke();
+      }
+
+      if (!currentPlaybackRecord) {
+        pbRCtx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+        pbRCtx.font = '14px sans-serif';
+        pbRCtx.textAlign = 'center';
+        pbRCtx.fillText('请点击左侧录音卡片开始回放', w / 2, h / 2);
+        return;
+      }
+
+      const rec = currentPlaybackRecord;
+      const duration = rec.durationSec;
+      const currentPlayTime = playbackAudio.currentTime || 0;
+
+      playbackSlider.value = currentPlayTime;
+      playbackTimeBadge.textContent = `${formatTimeSec(currentPlayTime)} / ${formatTimeSec(duration)}`;
+
+      const padLeft = 40;
+      const usableW = Math.max(100, w - padLeft - 40);
+      const pxPerSec = duration > 0 ? (usableW / duration) : 100;
+
+      pbRCtx.lineCap = 'round';
+      pbRCtx.lineJoin = 'round';
+
+      let inSegment = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      // 渲染整条录制的音高曲线
+      for (let i = 0; i < rec.frames.length; i++) {
+        const frame = rec.frames[i];
+        const sec = frame.t / 1000;
+        const x = padLeft + sec * pxPerSec;
+
+        if (frame.hasPitch) {
+          const y = midiToY(frame.exactMidi, h, pbViewOffsetY);
+          const absCents = Math.abs(frame.cents);
+
+          let strokeColor = '#ef4444';
+          if (absCents <= 5) strokeColor = '#10b981';
+          else if (absCents <= 15) strokeColor = '#38bdf8';
+          else if (absCents <= 28) strokeColor = '#f59e0b';
+
+          if (!inSegment) {
+            inSegment = true;
+          } else {
+            pbRCtx.beginPath();
+            pbRCtx.moveTo(lastX, lastY);
+            pbRCtx.lineTo(x, y);
+            pbRCtx.strokeStyle = strokeColor;
+            pbRCtx.lineWidth = 3.5;
+            pbRCtx.stroke();
+          }
+
+          pbRCtx.beginPath();
+          pbRCtx.arc(x, y, 2.5, 0, Math.PI * 2);
+          pbRCtx.fillStyle = strokeColor;
+          pbRCtx.fill();
+
+          lastX = x;
+          lastY = y;
+        } else {
+          inSegment = false;
+        }
+      }
+
+      // 垂直播放指针光线 (Playhead)
+      const playheadX = padLeft + currentPlayTime * pxPerSec;
+
+      pbRCtx.beginPath();
+      pbRCtx.moveTo(playheadX, 0);
+      pbRCtx.lineTo(playheadX, h);
+      pbRCtx.strokeStyle = '#38bdf8';
+      pbRCtx.lineWidth = 2.5;
+      pbRCtx.shadowColor = '#38bdf8';
+      pbRCtx.shadowBlur = 10;
+      pbRCtx.stroke();
+      pbRCtx.shadowBlur = 0;
+
+      // 顶部小三角形指示标
+      pbRCtx.beginPath();
+      pbRCtx.moveTo(playheadX - 6, 0);
+      pbRCtx.lineTo(playheadX + 6, 0);
+      pbRCtx.lineTo(playheadX, 10);
+      pbRCtx.closePath();
+      pbRCtx.fillStyle = '#38bdf8';
+      pbRCtx.fill();
+
+      // 找到匹配帧，更新回放顶栏的音名与频率
+      const playMs = currentPlayTime * 1000;
+      let closestFrame = null;
+      let minDiff = 200;
+
+      for (let i = 0; i < rec.frames.length; i++) {
+        const diff = Math.abs(rec.frames[i].t - playMs);
+        if (diff < minDiff) {
+          minDiff = diff;
+          closestFrame = rec.frames[i];
+        }
+      }
+
+      if (closestFrame && closestFrame.hasPitch) {
+        const absCents = Math.abs(closestFrame.cents);
+        let color = '#ef4444';
+        if (absCents <= 5) color = '#10b981';
+        else if (absCents <= 15) color = '#38bdf8';
+        else if (absCents <= 28) color = '#f59e0b';
+
+        pbMainNote.textContent = closestFrame.noteName;
+        pbMainNote.style.color = color;
+        const sign = closestFrame.cents > 0 ? '+' : '';
+        pbFreq.textContent = `${closestFrame.freq.toFixed(1)} Hz (${sign}${closestFrame.cents} cents)`;
+
+        const activeY = midiToY(closestFrame.exactMidi, h, pbViewOffsetY);
+        pbRCtx.beginPath();
+        pbRCtx.arc(playheadX, activeY, 7, 0, Math.PI * 2);
+        pbRCtx.fillStyle = '#ffffff';
+        pbRCtx.shadowColor = '#10b981';
+        pbRCtx.shadowBlur = 14;
+        pbRCtx.fill();
+        pbRCtx.shadowBlur = 0;
+      } else {
+        pbMainNote.textContent = '--';
+        pbMainNote.style.color = 'var(--text-muted)';
+        pbFreq.textContent = '静音 / 停顿区';
+      }
+    }
+
+    /* ==========================================================================
+       9. 主循环 (Loop)
+       ========================================================================== */
+    function renderLoop(now) {
+      requestAnimationFrame(renderLoop);
+
+      // 实时音频分析与录音帧采集 (不受 Tab 影响，保证后台录音不丢帧)
+      let currentDetails = null;
+      let rms = 0;
+
+      if (isRunning && analyserNode && audioDataBuffer) {
+        analyserNode.getFloatTimeDomainData(audioDataBuffer);
+        rms = calculateRMS(audioDataBuffer);
+
+        if (rms >= noiseGateThreshold) {
+          const detectedHz = yinPitch(audioDataBuffer, audioCtx.sampleRate, 0.12);
+          if (detectedHz > 0) {
+            currentDetails = getNoteDetails(detectedHz, a4Frequency);
+          }
+        }
+      }
+
+      if (isRecording) {
+        const relTimeMs = Math.round(performance.now() - recordingStartTime);
+        recordedFrames.push({
+          t: relTimeMs,
+          exactMidi: currentDetails ? currentDetails.exactMidi : null,
+          nearestMidi: currentDetails ? currentDetails.nearestMidi : null,
+          noteName: currentDetails ? currentDetails.noteName : '--',
+          freq: currentDetails ? currentDetails.freq : 0,
+          targetFreq: currentDetails ? currentDetails.targetFreq : 0,
+          cents: currentDetails ? currentDetails.cents : 0,
+          rms: rms,
+          hasPitch: !!currentDetails
+        });
+      }
+
+      if (currentTab === 'trainer') {
+        updateDashboard(currentDetails, rms);
+
+        if (!isFrozen) {
+          pitchHistory.push({
+            time: now,
+            exactMidi: currentDetails ? currentDetails.exactMidi : null,
+            cents: currentDetails ? currentDetails.cents : 0,
+            rms: rms,
+            hasPitch: !!currentDetails
+          });
+
+          const w = rollCanvas.clientWidth;
+          const maxAge = (w / SCROLL_SPEED + 5) * 1000;
+          while (pitchHistory.length > 0 && (now - pitchHistory[0].time > maxAge)) {
+            pitchHistory.shift();
+          }
+
+          if (currentDetails) {
+            const currentMidi = currentDetails.nearestMidi;
+            const centerMidi = 60 + viewOffsetY;
+            if (Math.abs(currentMidi - centerMidi) > 9) {
+              viewOffsetY += (currentMidi - 60 - viewOffsetY) * 0.05;
+            }
+          }
+        }
+
+        const h = pianoCanvas.clientHeight;
+        const w = rollCanvas.clientWidth;
+        if (h && w) {
+          renderPianoKeys(pCtx, h, viewOffsetY, currentTargetMidi);
+          drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now);
+        }
+      } else {
+        // 回放中心页面
+        drawStudioPlayback();
+      }
+    }
+
+    /* ==========================================================================
+       10. 事件监听与键盘交互
+       ========================================================================== */
+    document.getElementById('startBtn').addEventListener('click', () => {
+      if (isRunning) stopAudio();
+      else startAudio();
+    });
+
+    recordBtn.addEventListener('click', toggleRecording);
+
+    const freezeBtn = document.getElementById('freezeBtn');
+    function toggleFreeze() {
+      if (currentTab !== 'trainer') return;
+      isFrozen = !isFrozen;
+      if (isFrozen) {
+        freezeBtn.classList.add('btn-active');
+        document.getElementById('freezeText').textContent = '恢复滚动';
+        document.getElementById('freezeIcon').textContent = '▶️';
+        freezeBanner.style.display = 'block';
+        document.getElementById('statusInfo').textContent = '已暂停冻结，您可在画布上拖动浏览历史波形';
+      } else {
+        freezeBtn.classList.remove('btn-active');
+        document.getElementById('freezeText').textContent = '暂停冻结';
+        document.getElementById('freezeIcon').textContent = '⏸️';
+        freezeBanner.style.display = 'none';
+        document.getElementById('statusInfo').textContent = isRunning ? '实时检测中...' : '就绪';
+      }
+    }
+    freezeBtn.addEventListener('click', toggleFreeze);
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      pitchHistory.length = 0;
+      resetDashboard();
+    });
+
+    document.getElementById('a4Ref').addEventListener('change', (e) => {
+      a4Frequency = parseFloat(e.target.value);
+    });
+
+    const gateRange = document.getElementById('gateRange');
+    const gateVal = document.getElementById('gateVal');
+    gateRange.addEventListener('input', (e) => {
+      noiseGateThreshold = parseFloat(e.target.value);
+      gateVal.textContent = `${(noiseGateThreshold * 100).toFixed(1)}%`;
+      const pct = Math.min(100, Math.round(noiseGateThreshold * 400));
+      vuGateMarker.style.left = `${pct}%`;
+    });
+
+    document.getElementById('playTargetBtn').addEventListener('click', () => {
+      const freq = midiToFreq(currentTargetMidi, a4Frequency);
+      const tone = document.getElementById('toneType').value;
+      playTone(freq, tone, 1.2);
+    });
+
+    // 实时琴键点击发声
+    pianoCanvas.addEventListener('mousedown', (e) => {
+      const rect = pianoCanvas.getBoundingClientRect();
+      const clickY = e.clientY - rect.top;
+      const clickedMidi = Math.round(yToMidi(clickY, pianoCanvas.clientHeight, viewOffsetY));
+      if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
+        currentTargetMidi = clickedMidi;
+        const freq = midiToFreq(clickedMidi, a4Frequency);
+        const tone = document.getElementById('toneType').value;
+        playTone(freq, tone, 1.2);
+
+        const semitone = ((clickedMidi % 12) + 12) % 12;
+        const octave = Math.floor(clickedMidi / 12) - 1;
+        document.getElementById('targetFreq').textContent = `目标: ${NOTE_NAMES[semitone]}${octave} (${freq.toFixed(1)} Hz)`;
+      }
+    });
+
+    // 实时画布拖拽浏览
+    rollCanvas.addEventListener('mousedown', (e) => {
+      isDraggingView = true;
+      dragStartY = e.clientY;
+      startOffsetY = viewOffsetY;
+    });
+
+    // 回放中心琴键点击发声
+    playbackPianoCanvas.addEventListener('mousedown', (e) => {
+      const rect = playbackPianoCanvas.getBoundingClientRect();
+      const clickY = e.clientY - rect.top;
+      const clickedMidi = Math.round(yToMidi(clickY, playbackPianoCanvas.clientHeight, pbViewOffsetY));
+      if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
+        currentTargetMidi = clickedMidi;
+        const freq = midiToFreq(clickedMidi, a4Frequency);
+        const tone = document.getElementById('toneType').value;
+        playTone(freq, tone, 1.2);
+      }
+    });
+
+    // 回放中心画布点击快速跳转 (Seek) 或拖拽
+    playbackRollCanvas.addEventListener('mousedown', (e) => {
+      if (currentPlaybackRecord) {
+        const rect = playbackRollCanvas.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        const padLeft = 40;
+        const usableW = Math.max(100, playbackRollCanvas.clientWidth - padLeft - 40);
+        const ratio = Math.max(0, Math.min(1, (clickX - padLeft) / usableW));
+        playbackAudio.currentTime = ratio * currentPlaybackRecord.durationSec;
+        drawStudioPlayback();
+      }
+      isPbDragging = true;
+      pbDragStartY = e.clientY;
+      pbStartOffsetY = pbViewOffsetY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (isDraggingView && currentTab === 'trainer') {
+        const deltaY = e.clientY - dragStartY;
+        const keyHeight = rollCanvas.clientHeight / visibleSemitones;
+        viewOffsetY = startOffsetY + deltaY / keyHeight;
+      }
+      if (isPbDragging && currentTab === 'studio') {
+        const deltaY = e.clientY - pbDragStartY;
+        const keyHeight = playbackRollCanvas.clientHeight / visibleSemitones;
+        pbViewOffsetY = pbStartOffsetY + deltaY / keyHeight;
+        drawStudioPlayback();
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDraggingView = false;
+      isPbDragging = false;
+    });
+
+    // 空格键快捷键
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') {
+        e.preventDefault();
+        if (currentTab === 'studio') {
+          playbackToggleBtn.click();
+        } else {
+          toggleFreeze();
+        }
+      }
+    });
+
+    // 初始化
+    resizeLiveCanvases();
+    resizeStudioCanvases();
+    requestAnimationFrame(renderLoop);
+
+    // 自动探测后端 SQLite 服务并同步/加载历史录音记录
+    (async function initRecordingsStorage() {
+      useServerStorage = await checkServerStorage();
+      const localRecords = await loadAllRecordsFromDB();
+
+      if (useServerStorage) {
+        storageStatusText.innerHTML = '<span>●</span> 云端 SQLite 存储已启用 (跨设备共享)';
+        storageStatusText.style.color = '#38bdf8';
+
+        let serverRecords = await loadAllRecordsFromServer();
+        const serverIds = new Set(serverRecords.map(r => r.id));
+
+        // 若本地 IndexedDB 有服务器尚未收录的记录，自动上传同步
+        let syncedCount = 0;
+        for (const loc of localRecords) {
+          if (!serverIds.has(loc.id)) {
+            const ok = await saveRecordToServer(loc);
+            if (ok) syncedCount++;
+          }
+        }
+        if (syncedCount > 0) {
+          serverRecords = await loadAllRecordsFromServer();
+        }
+
+        recordingsHistory.push(...serverRecords);
+      } else {
+        storageStatusText.innerHTML = '<span>●</span> 浏览器本地存储已启用 (刷新不丢失)';
+        storageStatusText.style.color = '#10b981';
+        recordingsHistory.push(...localRecords);
+        if (recordingsHistory.length > 0) {
+          document.getElementById('syncToRouterBtn').style.display = 'inline-flex';
+        }
+      }
+
+      if (recordingsHistory.length > 0) {
+        renderSidebarList();
+        selectRecordForPlayback(recordingsHistory[0]);
+      }
+    })();
+
+    // 一键将本地 IndexedDB 中的全部录音推送到路由器 (192.168.0.1)
+    document.getElementById('syncToRouterBtn').addEventListener('click', async () => {
+      if (recordingsHistory.length === 0) return;
+      const btn = document.getElementById('syncToRouterBtn');
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '⏳ 同步中...';
+
+      const targetBase = 'http://192.168.0.1:8095';
+      let okCount = 0;
+      try {
+        for (const rec of recordingsHistory) {
+          let blob = rec.audioBlob;
+          if (!blob && rec.audioUrl) {
+            const resp = await fetch(rec.audioUrl);
+            blob = await resp.blob();
+          }
+          const audioBase64 = blob ? await blobToBase64(blob) : '';
+          const res = await fetch(`${targetBase}/api/recordings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: rec.id,
+              timeStr: rec.timeStr,
+              durationSec: rec.durationSec,
+              mimeType: rec.mimeType,
+              frames: rec.frames,
+              stats: rec.stats,
+              createdAt: rec.createdAt || Date.now(),
+              audioBase64
+            })
+          });
+          if (res.ok) okCount++;
+        }
+        alert(`已成功同步 ${okCount} / ${recordingsHistory.length} 条录音到路由器！\n现在可以打开 https://192.168.0.1:8843/pitch_trainer.html 查看。`);
+      } catch (err) {
+        alert('一键直连同步失败（可能是浏览器拦截跨站请求），请改用旁边的【📤 导出】生成单个备份文件，再在新页面【📥 导入】。\n错误: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = oldText;
+      }
+    });
+  </script>
+</body>
+</html>
