@@ -1643,21 +1643,36 @@
     }
 
     async function saveRecordToDB(record) {
+      if (!record || !record.id) return;
       try {
         const db = await openDB();
+        if (record.audioBlob instanceof Blob) {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put({
+            id: record.id,
+            timeStr: record.timeStr,
+            durationSec: record.durationSec,
+            audioBlob: record.audioBlob,
+            mimeType: record.mimeType,
+            frames: record.frames,
+            stats: record.stats,
+            segments: record.segments || [],
+            createdAt: record.createdAt || Date.now()
+          });
+          return;
+        }
+        // 服务端记录无本地 audioBlob 时，仅在本地已有该条目且含 Blob 时合并更新分段元数据
         const tx = db.transaction(STORE_NAME, 'readwrite');
-        const dataToSave = {
-          id: record.id,
-          timeStr: record.timeStr,
-          durationSec: record.durationSec,
-          audioBlob: record.audioBlob,
-          mimeType: record.mimeType,
-          frames: record.frames,
-          stats: record.stats,
-          segments: record.segments || [],
-          createdAt: record.createdAt || Date.now()
+        const store = tx.objectStore(STORE_NAME);
+        const getReq = store.get(record.id);
+        getReq.onsuccess = () => {
+          const existing = getReq.result;
+          if (existing && existing.audioBlob instanceof Blob) {
+            existing.segments = record.segments || existing.segments || [];
+            if (record.stats) existing.stats = record.stats;
+            store.put(existing);
+          }
         };
-        tx.objectStore(STORE_NAME).put(dataToSave);
       } catch (err) {
         console.warn('IndexedDB 保存失败:', err);
       }
@@ -1691,14 +1706,24 @@
           const store = tx.objectStore(STORE_NAME);
           const req = store.getAll();
           req.onsuccess = () => {
-            const records = (req.result || []).map(item => {
-              return {
-                ...item,
-                audioUrl: URL.createObjectURL(item.audioBlob)
-              };
-            });
-            records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-            resolve(records);
+            try {
+              const records = [];
+              for (const item of (req.result || [])) {
+                if (item && item.audioBlob instanceof Blob) {
+                  records.push({
+                    ...item,
+                    audioUrl: URL.createObjectURL(item.audioBlob)
+                  });
+                } else if (item && item.id) {
+                  deleteRecordFromDB(item.id);
+                }
+              }
+              records.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              resolve(records);
+            } catch (err) {
+              console.warn('IndexedDB 解析失败:', err);
+              resolve([]);
+            }
           };
           req.onerror = () => resolve([]);
         });
@@ -2359,16 +2384,42 @@
       });
     }
 
-    window.downloadAudio = function(id) {
+    window.downloadAudio = async function(id) {
       const rec = recordingsHistory.find(r => r.id === id);
       if (!rec) return;
-      const ext = rec.mimeType.includes('ogg') ? 'ogg' : 'webm';
-      const a = document.createElement('a');
-      a.href = rec.audioUrl;
-      a.download = `Pitch_Record_${rec.timeStr.replace(/:/g, '-')}.${ext}`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+
+      const mime = rec.mimeType || 'audio/webm';
+      let ext = 'webm';
+      if (mime.includes('ogg')) ext = 'ogg';
+      else if (mime.includes('mp4') || mime.includes('m4a')) ext = 'm4a';
+      else if (mime.includes('wav')) ext = 'wav';
+      const filename = `Pitch_Record_${(rec.timeStr || rec.id).replace(/:/g, '-')}.${ext}`;
+      const statusEl = document.getElementById('statusInfo');
+
+      try {
+        let blob = rec.audioBlob;
+        if (!blob && rec.audioUrl) {
+          statusEl.textContent = `⏳ 正在下载音频 ${filename}...`;
+          const res = await fetch(rec.audioUrl, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          blob = await res.blob();
+          rec.audioBlob = blob;
+        }
+        if (!blob) throw new Error('未找到音频数据');
+
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+        statusEl.textContent = `✅ 已开始下载 ${filename}`;
+      } catch (err) {
+        statusEl.textContent = `❌ 下载失败: ${err.message}`;
+        alert('下载音频失败: ' + err.message);
+      }
     };
 
     window.deleteRecord = function(id) {

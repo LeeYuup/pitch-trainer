@@ -103,7 +103,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _stream_file(self, file_path, mime_type):
+    def _stream_file(self, file_path, mime_type, head_only=False, download_name=None):
         file_size = os.path.getsize(file_path)
         range_header = self.headers.get("Range")
         start = 0
@@ -117,7 +117,6 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                 return self._send_416(file_size)
             try:
                 if not start_s:
-                    # Suffix byte range: bytes=-N
                     suffix = int(end_s)
                     if suffix <= 0 or file_size == 0:
                         return self._send_416(file_size)
@@ -142,6 +141,8 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
             self.send_header("Content-Length", str(length))
+            if download_name:
+                self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
             self.end_headers()
         else:
             self.send_response(200)
@@ -149,8 +150,13 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", mime_type)
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Length", str(file_size))
+            if download_name:
+                self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
             self.end_headers()
             length = file_size
+
+        if head_only:
+            return
 
         remaining = length
         try:
@@ -170,6 +176,52 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         self.send_response(416)
         self._send_cors_headers()
         self.send_header("Content-Range", f"bytes */{file_size}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/health":
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", "15")
+            self.end_headers()
+            return
+
+        m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})/audio$", path)
+        if m:
+            rec_id = m.group(1)
+            with get_conn() as conn:
+                row = conn.execute(
+                    "SELECT mime_type, audio_filename, time_str FROM recordings WHERE id = ?",
+                    (rec_id,),
+                ).fetchone()
+            if not row:
+                self.send_response(404)
+                self._send_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            audio_path = os.path.join(AUDIO_DIR, row["audio_filename"])
+            if not os.path.isfile(audio_path):
+                self.send_response(404)
+                self._send_cors_headers()
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            qs = parse_qs(parsed.query)
+            dl_name = None
+            if qs.get("download", ["0"])[0] in ("1", "true", "yes"):
+                ext = os.path.splitext(row["audio_filename"])[1] or ".webm"
+                safe_time = re.sub(r"[^0-9A-Za-z_-]", "-", row["time_str"] or rec_id)
+                dl_name = f"Pitch_Record_{safe_time}{ext}"
+            return self._stream_file(audio_path, row["mime_type"], head_only=True, download_name=dl_name)
+
+        self.send_response(404)
+        self._send_cors_headers()
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -240,7 +292,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             rec_id = m.group(1)
             with get_conn() as conn:
                 row = conn.execute(
-                    "SELECT mime_type, audio_filename FROM recordings WHERE id = ?",
+                    "SELECT mime_type, audio_filename, time_str FROM recordings WHERE id = ?",
                     (rec_id,),
                 ).fetchone()
             if not row:
@@ -250,7 +302,13 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             if not os.path.isfile(audio_path):
                 return self._send_json(404, {"error": "Audio file missing"})
 
-            return self._stream_file(audio_path, row["mime_type"])
+            qs = parse_qs(parsed.query)
+            dl_name = None
+            if qs.get("download", ["0"])[0] in ("1", "true", "yes"):
+                ext = os.path.splitext(row["audio_filename"])[1] or ".webm"
+                safe_time = re.sub(r"[^0-9A-Za-z_-]", "-", row["time_str"] or rec_id)
+                dl_name = f"Pitch_Record_{safe_time}{ext}"
+            return self._stream_file(audio_path, row["mime_type"], download_name=dl_name)
 
         return self._send_json(404, {"error": "Not found"})
 
