@@ -18,6 +18,16 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 CHUNK_SIZE = 65536
 
 
+def _parse_segments(raw_text):
+    if not raw_text:
+        return []
+    try:
+        data = json.loads(raw_text)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
 def init_storage():
     os.makedirs(AUDIO_DIR, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=15.0)
@@ -34,10 +44,19 @@ def init_storage():
                 audio_filename TEXT NOT NULL,
                 frames_json TEXT NOT NULL,
                 stats_json TEXT NOT NULL,
+                segments_json TEXT NOT NULL DEFAULT '[]',
                 created_at INTEGER NOT NULL
             )
             """
         )
+        cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(recordings)").fetchall()
+        }
+        if "segments_json" not in cols:
+            conn.execute(
+                "ALTER TABLE recordings ADD COLUMN segments_json TEXT NOT NULL DEFAULT '[]'"
+            )
         conn.commit()
     finally:
         conn.close()
@@ -62,7 +81,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
 
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
@@ -165,9 +184,9 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             include_frames = qs.get("include_frames", ["0"])[0] in ("1", "true", "yes")
             cols = (
-                "id, time_str, duration_sec, mime_type, frames_json, stats_json, created_at"
+                "id, time_str, duration_sec, mime_type, frames_json, stats_json, segments_json, created_at"
                 if include_frames
-                else "id, time_str, duration_sec, mime_type, stats_json, created_at"
+                else "id, time_str, duration_sec, mime_type, stats_json, segments_json, created_at"
             )
             with get_conn() as conn:
                 rows = conn.execute(
@@ -182,6 +201,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                     "mimeType": row["mime_type"],
                     "audioUrl": f"/api/recordings/{row['id']}/audio",
                     "stats": json.loads(row["stats_json"]),
+                    "segments": _parse_segments(row["segments_json"]),
                     "createdAt": row["created_at"],
                 }
                 if include_frames:
@@ -194,7 +214,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             rec_id = m.group(1)
             with get_conn() as conn:
                 row = conn.execute(
-                    "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, created_at "
+                    "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, segments_json, created_at "
                     "FROM recordings WHERE id = ?",
                     (rec_id,),
                 ).fetchone()
@@ -210,6 +230,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                     "audioUrl": f"/api/recordings/{row['id']}/audio",
                     "frames": json.loads(row["frames_json"]),
                     "stats": json.loads(row["stats_json"]),
+                    "segments": _parse_segments(row["segments_json"]),
                     "createdAt": row["created_at"],
                 },
             )
@@ -275,8 +296,13 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
 
         frames = data.get("frames", [])
         stats = data.get("stats", {})
-        if not isinstance(frames, list) or not isinstance(stats, dict):
-            return self._send_json(400, {"error": "Invalid frames or stats format"})
+        segments = data.get("segments", [])
+        if (
+            not isinstance(frames, list)
+            or not isinstance(stats, dict)
+            or not isinstance(segments, list)
+        ):
+            return self._send_json(400, {"error": "Invalid frames, stats, or segments format"})
 
         mime_type = str(data.get("mimeType") or "audio/webm")
         if "ogg" in mime_type:
@@ -297,8 +323,8 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
             conn.execute(
                 """
                 INSERT OR REPLACE INTO recordings
-                (id, time_str, duration_sec, mime_type, audio_filename, frames_json, stats_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (id, time_str, duration_sec, mime_type, audio_filename, frames_json, stats_json, segments_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec_id,
@@ -308,15 +334,49 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                     filename,
                     json.dumps(frames, ensure_ascii=False),
                     json.dumps(stats, ensure_ascii=False),
+                    json.dumps(segments, ensure_ascii=False),
                     created_at,
                 ),
             )
-            conn.commit()
 
         return self._send_json(
             201,
             {"id": rec_id, "audioUrl": f"/api/recordings/{rec_id}/audio"},
         )
+
+    def do_PATCH(self):
+        path = urlparse(self.path).path
+        m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})/segments$", path)
+        if not m:
+            return self._send_json(404, {"error": "Not found"})
+
+        rec_id = m.group(1)
+        try:
+            content_len = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return self._send_json(400, {"error": "Invalid Content-Length"})
+        if content_len <= 0 or content_len > 2 * 1024 * 1024:
+            return self._send_json(400, {"error": "Invalid payload size"})
+
+        try:
+            raw = self.rfile.read(content_len)
+            data = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return self._send_json(400, {"error": "Invalid JSON"})
+
+        if not isinstance(data, dict) or not isinstance(data.get("segments"), list):
+            return self._send_json(400, {"error": "Invalid segments list"})
+
+        segments = data["segments"]
+        with get_conn() as conn:
+            cur = conn.execute(
+                "UPDATE recordings SET segments_json = ? WHERE id = ?",
+                (json.dumps(segments, ensure_ascii=False), rec_id),
+            )
+            if cur.rowcount == 0:
+                return self._send_json(404, {"error": "Recording not found"})
+
+        return self._send_json(200, {"id": rec_id, "segments": segments})
 
     def do_DELETE(self):
         path = urlparse(self.path).path

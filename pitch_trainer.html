@@ -810,6 +810,89 @@
       white-space: nowrap;
     }
 
+    /* 歌曲分段条 (Song Chapters Bar) */
+    .song-chapters-bar {
+      background: rgba(15, 21, 35, 0.92);
+      border-bottom: 1px solid var(--card-border);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .chapters-scroll {
+      flex: 1;
+      min-width: 240px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .chapters-scroll::-webkit-scrollbar {
+      height: 5px;
+    }
+
+    .chapters-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 3px;
+    }
+
+    .chapter-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--card-border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .chapter-pill:hover {
+      background: rgba(255, 255, 255, 0.1);
+      color: var(--text);
+    }
+
+    .chapter-pill.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--good);
+      color: #e0f2fe;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.22);
+    }
+
+    .chapter-pill .ch-pct {
+      font-size: 0.7rem;
+      padding: 1px 5px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .chapter-pill .ch-pct.good {
+      background: rgba(16, 185, 129, 0.2);
+      color: var(--perfect);
+    }
+
+    .chapter-tools {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .chapter-tool-btn {
+      padding: 4px 9px;
+      font-size: 0.74rem;
+    }
+
     /* 回放画布区容器 */
     .studio-canvas-wrapper {
       flex: 1;
@@ -939,6 +1022,10 @@
           <span class="record-indicator" id="recordDot"></span>
           <span id="recordText">开始录制</span>
           <span id="recordTimer" style="display:none; font-variant-numeric:tabular-nums; margin-left:2px;">00:00</span>
+        </button>
+
+        <button class="btn" id="markSongBtn" style="display:none; border-color: rgba(56,189,248,0.45); color: var(--good);" title="在当前录制位置标记下一首歌曲起点">
+          <span>⏭️</span> 标记下一首 (当前第 <span id="liveSongCount">1</span> 首)
         </button>
 
         <button class="btn" id="freezeBtn">
@@ -1090,6 +1177,37 @@
             <button class="btn" id="pbDownloadBtn" title="下载原声音频">
               <span>💾</span> 下载音频
             </button>
+          </div>
+
+          <!-- 按歌曲分段与视图缩放工具栏 -->
+          <div class="song-chapters-bar" id="songChaptersBar">
+            <div class="chapters-scroll" id="chaptersList">
+              <span style="font-size:0.76rem; color:var(--text-muted);">选择左侧录音后自动按歌曲分段</span>
+            </div>
+            <div class="chapter-tools">
+              <div class="control-item" style="padding: 3px 7px;">
+                <label for="pbZoomSelect">视图:</label>
+                <select id="pbZoomSelect">
+                  <option value="15" selected>跟随 15s</option>
+                  <option value="30">跟随 30s</option>
+                  <option value="60">跟随 60s</option>
+                  <option value="fit">当前曲目全览</option>
+                </select>
+              </div>
+              <div class="control-item" style="padding: 3px 7px;" title="连续静音超过此秒数时自动切分为下一首">
+                <label for="autoGapSelect">静音切分:</label>
+                <select id="autoGapSelect">
+                  <option value="3">3s</option>
+                  <option value="5" selected>5s</option>
+                  <option value="8">8s</option>
+                  <option value="12">12s</option>
+                </select>
+              </div>
+              <button class="btn chapter-tool-btn" id="resegmentBtn" title="按所选静音间隔重新识别歌曲分段">✨ 自动切分</button>
+              <button class="btn chapter-tool-btn" id="splitAtPlayheadBtn" title="在当前播放指针处拆分为两首歌">✂️ 此处拆分</button>
+              <button class="btn chapter-tool-btn" id="mergePrevBtn" title="将当前选中的歌曲与上一首合并">🔗 合并</button>
+              <button class="btn chapter-tool-btn" id="renameSegmentBtn" title="重命名当前选中的歌曲">✏️ 改名</button>
+            </div>
           </div>
 
           <!-- 回放 Canvas 区域 -->
@@ -1536,6 +1654,7 @@
           mimeType: record.mimeType,
           frames: record.frames,
           stats: record.stats,
+          segments: record.segments || [],
           createdAt: record.createdAt || Date.now()
         };
         tx.objectStore(STORE_NAME).put(dataToSave);
@@ -1614,6 +1733,7 @@
             mimeType: record.mimeType,
             frames: record.frames,
             stats: record.stats,
+            segments: record.segments || [],
             createdAt: record.createdAt || Date.now(),
             audioBase64
           })
@@ -1657,6 +1777,9 @@
           if (res.ok) {
             const detail = await res.json();
             rec.frames = Array.isArray(detail.frames) ? detail.frames : [];
+            if (Array.isArray(detail.segments) && detail.segments.length > 0) {
+              rec.segments = detail.segments;
+            }
             return rec.frames;
           }
         } catch (err) {
@@ -1668,6 +1791,237 @@
         return rec.frames;
       })();
       return rec._framesPromise;
+    }
+
+    async function saveSegmentsToServer(id, segments) {
+      if (!useServerStorage) return false;
+      try {
+        const res = await fetch(`/api/recordings/${encodeURIComponent(id)}/segments`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ segments })
+        });
+        return res.ok;
+      } catch (err) {
+        console.warn('分段保存失败:', err);
+        return false;
+      }
+    }
+
+    /* --------------------------------------------------------------------------
+       歌曲分段与高性能时间检索工具
+       -------------------------------------------------------------------------- */
+    function lowerBoundTime(frames, targetMs) {
+      let lo = 0;
+      let hi = frames.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (frames[mid].t < targetMs) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+
+    function upperBoundTime(frames, targetMs) {
+      let lo = 0;
+      let hi = frames.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (frames[mid].t <= targetMs) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    }
+
+    function findClosestFrame(frames, playMs, maxDiffMs = 200) {
+      if (!frames || frames.length === 0) return null;
+      const idx = lowerBoundTime(frames, playMs);
+      let best = null;
+      let bestDiff = maxDiffMs;
+      for (const candIdx of [idx - 1, idx]) {
+        if (candIdx >= 0 && candIdx < frames.length) {
+          const diff = Math.abs(frames[candIdx].t - playMs);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = frames[candIdx];
+          }
+        }
+      }
+      return best;
+    }
+
+    function computeStatsForRange(frames, startSec, endSec) {
+      if (!Array.isArray(frames) || frames.length === 0) {
+        return { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' };
+      }
+      const lo = lowerBoundTime(frames, startSec * 1000);
+      const hi = upperBoundTime(frames, endSec * 1000);
+      let validCount = 0;
+      let sumCents = 0;
+      let inTuneCount = 0;
+      let minMidi = 999;
+      let maxMidi = -1;
+      let minNoteName = '--';
+      let maxNoteName = '--';
+
+      for (let i = lo; i < hi; i++) {
+        const f = frames[i];
+        if (!f || !f.hasPitch) continue;
+        validCount++;
+        const absCents = Math.abs(f.cents || 0);
+        sumCents += absCents;
+        if (absCents <= 15) inTuneCount++;
+        if (typeof f.nearestMidi === 'number') {
+          if (f.nearestMidi < minMidi) {
+            minMidi = f.nearestMidi;
+            minNoteName = f.noteName || '--';
+          }
+          if (f.nearestMidi > maxMidi) {
+            maxMidi = f.nearestMidi;
+            maxNoteName = f.noteName || '--';
+          }
+        }
+      }
+
+      if (validCount === 0) {
+        return { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' };
+      }
+      return {
+        validCount,
+        avgCents: (sumCents / validCount).toFixed(1),
+        inTunePercent: Math.round((inTuneCount / validCount) * 100),
+        range: `${minNoteName} ~ ${maxNoteName}`
+      };
+    }
+
+    function buildSegmentsFromCuts(frames, durationSec, cutTimesSec, existingTitles = []) {
+      const cuts = [0, ...cutTimesSec.filter(t => t > 1 && t < durationSec - 1).sort((a, b) => a - b), durationSec];
+      const uniqueCuts = [cuts[0]];
+      for (let i = 1; i < cuts.length; i++) {
+        if (cuts[i] - uniqueCuts[uniqueCuts.length - 1] >= 1.0) {
+          uniqueCuts.push(cuts[i]);
+        }
+      }
+      if (uniqueCuts.length < 2) uniqueCuts.push(durationSec);
+      else uniqueCuts[uniqueCuts.length - 1] = durationSec;
+
+      const segments = [];
+      for (let i = 0; i < uniqueCuts.length - 1; i++) {
+        const s = Number(uniqueCuts[i].toFixed(2));
+        const e = Number(uniqueCuts[i + 1].toFixed(2));
+        segments.push({
+          id: `seg_${i + 1}_${Date.now().toString(36)}`,
+          title: existingTitles[i] || `歌曲 #${i + 1}`,
+          startSec: s,
+          endSec: e,
+          stats: computeStatsForRange(frames, s, e)
+        });
+      }
+      return segments;
+    }
+
+    function autoSegmentRecording(frames, durationSec, minGapSec = 5, minSongSec = 12) {
+      if (!durationSec || durationSec <= 0) return [];
+      if (!Array.isArray(frames) || frames.length === 0) {
+        return [{
+          id: 'seg_1',
+          title: '歌曲 #1',
+          startSec: 0,
+          endSec: Number(durationSec.toFixed(2)),
+          stats: { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' }
+        }];
+      }
+
+      // 1. 提取连续有音高的活性片段
+      const rawBursts = [];
+      let bStart = null;
+      let bEnd = null;
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        if (f.hasPitch) {
+          const sec = f.t / 1000;
+          if (bStart === null) bStart = sec;
+          bEnd = sec;
+        } else if (bStart !== null) {
+          rawBursts.push({ start: bStart, end: bEnd });
+          bStart = null;
+          bEnd = null;
+        }
+      }
+      if (bStart !== null) rawBursts.push({ start: bStart, end: bEnd });
+
+      // 过滤前后都远离其他演唱的瞬时杂音 (<0.35s)
+      const bursts = rawBursts.filter((b, idx) => {
+        const len = b.end - b.start;
+        if (len >= 0.35) return true;
+        const prevGap = idx > 0 ? b.start - rawBursts[idx - 1].end : 999;
+        const nextGap = idx < rawBursts.length - 1 ? rawBursts[idx + 1].start - b.end : 999;
+        return prevGap < 1.5 || nextGap < 1.5;
+      });
+
+      if (bursts.length === 0) {
+        return [{
+          id: 'seg_1',
+          title: '歌曲 #1',
+          startSec: 0,
+          endSec: Number(durationSec.toFixed(2)),
+          stats: computeStatsForRange(frames, 0, durationSec)
+        }];
+      }
+
+      // 2. 合并间隔小于 minGapSec 的演唱片段为歌曲块
+      const clusters = [{ start: bursts[0].start, end: bursts[0].end }];
+      for (let i = 1; i < bursts.length; i++) {
+        const last = clusters[clusters.length - 1];
+        if (bursts[i].start - last.end < minGapSec) {
+          last.end = Math.max(last.end, bursts[i].end);
+        } else {
+          clusters.push({ start: bursts[i].start, end: bursts[i].end });
+        }
+      }
+
+      // 3. 过滤过短片段 (< minSongSec)，若全部较短则保留整段
+      let songs = clusters.filter(c => (c.end - c.start) >= minSongSec);
+      if (songs.length === 0) {
+        songs = [{ start: clusters[0].start, end: clusters[clusters.length - 1].end }];
+      }
+
+      // 4. 在相邻歌曲的静音中点切分，保留首尾缓冲
+      const segments = [];
+      for (let i = 0; i < songs.length; i++) {
+        let s = Math.max(0, songs[i].start - 1.0);
+        let e = Math.min(durationSec, songs[i].end + 1.0);
+        if (i > 0) {
+          const prevMid = (songs[i - 1].end + songs[i].start) / 2;
+          s = Math.max(s, prevMid);
+        }
+        if (i < songs.length - 1) {
+          const nextMid = (songs[i].end + songs[i + 1].start) / 2;
+          e = Math.min(e, nextMid);
+        }
+        s = Number(s.toFixed(2));
+        e = Number(e.toFixed(2));
+        if (e - s >= 2.0) {
+          segments.push({
+            id: `seg_${i + 1}_${Date.now().toString(36)}`,
+            title: `歌曲 #${segments.length + 1}`,
+            startSec: s,
+            endSec: e,
+            stats: computeStatsForRange(frames, s, e)
+          });
+        }
+      }
+
+      if (segments.length === 0) {
+        return [{
+          id: 'seg_1',
+          title: '歌曲 #1',
+          startSec: 0,
+          endSec: Number(durationSec.toFixed(2)),
+          stats: computeStatsForRange(frames, 0, durationSec)
+        }];
+      }
+      return segments;
     }
 
     async function deleteRecordFromServer(id) {
@@ -1694,11 +2048,14 @@
     let recordingStartTime = 0;
     let recordingTimerInterval = null;
     let recordedFrames = [];
+    let liveManualCuts = [];
     const recordingsHistory = [];
 
     const recordBtn = document.getElementById('recordBtn');
     const recordText = document.getElementById('recordText');
     const recordTimer = document.getElementById('recordTimer');
+    const markSongBtn = document.getElementById('markSongBtn');
+    const liveSongCount = document.getElementById('liveSongCount');
     const navRecordCount = document.getElementById('navRecordCount');
     const sidebarRecordBadge = document.getElementById('sidebarRecordBadge');
     const sidebarList = document.getElementById('sidebarList');
@@ -1719,6 +2076,9 @@
 
       recordedChunks = [];
       recordedFrames = [];
+      liveManualCuts = [];
+      liveSongCount.textContent = '1';
+      markSongBtn.style.display = 'inline-flex';
 
       let mimeType = 'audio/webm';
       if (typeof MediaRecorder.isTypeSupported === 'function') {
@@ -1775,8 +2135,18 @@
       recordBtn.classList.remove('recording');
       recordText.textContent = '开始录制';
       recordTimer.style.display = 'none';
+      markSongBtn.style.display = 'none';
       document.getElementById('statusInfo').textContent = '录制已完成，正在生成分析报告...';
     }
+
+    markSongBtn.addEventListener('click', () => {
+      if (!isRecording) return;
+      const cutSec = (performance.now() - recordingStartTime) / 1000;
+      liveManualCuts.push(cutSec);
+      const songIdx = liveManualCuts.length + 1;
+      liveSongCount.textContent = String(songIdx);
+      document.getElementById('statusInfo').textContent = `⏭️ 已标记第 ${songIdx} 首歌曲起点 (${formatTimeSec(cutSec)})`;
+    });
 
     async function handleRecordingComplete() {
       const durationSec = (performance.now() - recordingStartTime) / 1000;
@@ -1822,6 +2192,11 @@
       const now = new Date();
       const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
+      const autoGap = parseFloat(document.getElementById('autoGapSelect').value || '5');
+      const segments = liveManualCuts.length > 0
+        ? buildSegmentsFromCuts(recordedFrames, durationSec, liveManualCuts)
+        : autoSegmentRecording(recordedFrames, durationSec, autoGap);
+
       const recordItem = {
         id: 'rec_' + Date.now(),
         timeStr: timeStr,
@@ -1830,6 +2205,7 @@
         audioUrl: audioUrl,
         mimeType: mime,
         frames: recordedFrames,
+        segments: segments,
         createdAt: Date.now(),
         stats: {
           validCount: validFrames.length,
@@ -1936,6 +2312,14 @@
         pill3.appendChild(s3);
 
         statsRow.append(pill1, pill2, pill3);
+        if (Array.isArray(rec.segments) && rec.segments.length > 1) {
+          const pillSeg = document.createElement('div');
+          pillSeg.className = 'stat-pill';
+          pillSeg.style.borderColor = 'rgba(56, 189, 248, 0.35)';
+          pillSeg.style.color = 'var(--good)';
+          pillSeg.textContent = `📑 ${rec.segments.length} 首曲目`;
+          statsRow.appendChild(pillSeg);
+        }
 
         const actions = document.createElement('div');
         actions.className = 'card-actions';
@@ -2045,6 +2429,7 @@
           mimeType: rec.mimeType,
           frames: frames,
           stats: rec.stats,
+          segments: rec.segments || [],
           createdAt: rec.createdAt || Date.now(),
           audioBase64
         });
@@ -2090,6 +2475,7 @@
             audioUrl: URL.createObjectURL(blob),
             frames: item.frames || [],
             stats: item.stats || { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' },
+            segments: Array.isArray(item.segments) ? item.segments : [],
             createdAt: item.createdAt || Date.now()
           };
           await saveRecordToDB(rec);
@@ -2118,6 +2504,11 @@
        7. 录音中心音画同步回放舞台 (Studio Playback Engine)
        ========================================================================== */
     let currentPlaybackRecord = null;
+    let activeSegmentId = null;
+    let pbZoomMode = '15';
+    let pbViewStartSec = 0;
+    let pbViewEndSec = 15;
+    let pbManualScrollOffset = 0;
     const playbackAudio = document.getElementById('playbackAudio');
     const playbackToggleBtn = document.getElementById('playbackToggleBtn');
     const playbackPlayIcon = document.getElementById('playbackPlayIcon');
@@ -2129,38 +2520,286 @@
     const pbRecordTitle = document.getElementById('pbRecordTitle');
     const pbSpeed = document.getElementById('pbSpeed');
     const pbDownloadBtn = document.getElementById('pbDownloadBtn');
+    const chaptersList = document.getElementById('chaptersList');
+    const pbZoomSelect = document.getElementById('pbZoomSelect');
+    const autoGapSelect = document.getElementById('autoGapSelect');
+    const resegmentBtn = document.getElementById('resegmentBtn');
+    const splitAtPlayheadBtn = document.getElementById('splitAtPlayheadBtn');
+    const mergePrevBtn = document.getElementById('mergePrevBtn');
+    const renameSegmentBtn = document.getElementById('renameSegmentBtn');
+
+    function getActiveScope(rec = currentPlaybackRecord) {
+      if (!rec) return { startSec: 0, endSec: 0, durationSec: 0, segment: null };
+      const seg = (activeSegmentId && Array.isArray(rec.segments))
+        ? rec.segments.find(s => s.id === activeSegmentId)
+        : null;
+      if (seg) {
+        return {
+          startSec: Math.max(0, seg.startSec),
+          endSec: Math.min(rec.durationSec, seg.endSec),
+          durationSec: Math.max(0.1, seg.endSec - seg.startSec),
+          segment: seg
+        };
+      }
+      return {
+        startSec: 0,
+        endSec: rec.durationSec,
+        durationSec: Math.max(0.1, rec.durationSec),
+        segment: null
+      };
+    }
+
+    function renderSongChaptersBar() {
+      chaptersList.innerHTML = '';
+      if (!currentPlaybackRecord) {
+        const hint = document.createElement('span');
+        hint.style.cssText = 'font-size:0.76rem; color:var(--text-muted);';
+        hint.textContent = '选择左侧录音后自动按歌曲分段';
+        chaptersList.appendChild(hint);
+        return;
+      }
+      const rec = currentPlaybackRecord;
+      const segs = Array.isArray(rec.segments) ? rec.segments : [];
+
+      const allPill = document.createElement('button');
+      allPill.className = `chapter-pill ${!activeSegmentId ? 'active' : ''}`;
+      allPill.textContent = `📋 全程 (${formatTimeSec(rec.durationSec)})`;
+      allPill.addEventListener('click', () => selectSongSegment(null));
+      chaptersList.appendChild(allPill);
+
+      segs.forEach((seg) => {
+        const pill = document.createElement('button');
+        pill.className = `chapter-pill ${activeSegmentId === seg.id ? 'active' : ''}`;
+        const segDur = Math.max(0, (seg.endSec || 0) - (seg.startSec || 0));
+        const pct = Number((seg.stats && seg.stats.inTunePercent) || 0);
+
+        const label = document.createElement('span');
+        label.textContent = `🎵 ${seg.title} (${formatTimeSec(seg.startSec)}-${formatTimeSec(seg.endSec)} · ${formatTimeSec(segDur)})`;
+        const pctBadge = document.createElement('span');
+        pctBadge.className = `ch-pct ${pct >= 70 ? 'good' : ''}`;
+        pctBadge.textContent = `${pct}%`;
+
+        pill.append(label, pctBadge);
+        pill.addEventListener('click', () => selectSongSegment(seg.id));
+        pill.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          selectSongSegment(seg.id, false);
+          renameActiveSegment();
+        });
+        chaptersList.appendChild(pill);
+      });
+
+      const activeIdx = segs.findIndex(s => s.id === activeSegmentId);
+      mergePrevBtn.disabled = activeIdx <= 0;
+      renameSegmentBtn.disabled = activeIdx < 0;
+      splitAtPlayheadBtn.disabled = !Array.isArray(rec.frames) || rec.frames.length === 0;
+    }
+
+    function selectSongSegment(segId, autoSeek = true) {
+      if (!currentPlaybackRecord) return;
+      activeSegmentId = segId;
+      pbManualScrollOffset = 0;
+      const scope = getActiveScope();
+
+      playbackSlider.min = scope.startSec;
+      playbackSlider.max = scope.endSec;
+
+      if (autoSeek) {
+        playbackAudio.currentTime = scope.startSec;
+      } else if (playbackAudio.currentTime < scope.startSec || playbackAudio.currentTime > scope.endSec) {
+        playbackAudio.currentTime = scope.startSec;
+      }
+
+      if (scope.segment) {
+        const pct = (scope.segment.stats && scope.segment.stats.inTunePercent) || 0;
+        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}% (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+      } else {
+        pbRecordTitle.textContent = `录音 • ${currentPlaybackRecord.timeStr} (达标率: ${currentPlaybackRecord.stats.inTunePercent}%)`;
+      }
+
+      renderSongChaptersBar();
+      drawStudioPlayback();
+    }
+
+    async function persistSegmentsUpdate(rec) {
+      renderSongChaptersBar();
+      renderSidebarList();
+      await saveRecordToDB(rec);
+      if (useServerStorage) {
+        await saveSegmentsToServer(rec.id, rec.segments);
+      }
+    }
+
+    async function resplitCurrentRecord() {
+      if (!currentPlaybackRecord) return;
+      const rec = currentPlaybackRecord;
+      await ensureRecordFrames(rec);
+      const minGap = parseFloat(autoGapSelect.value || '5');
+      rec.segments = autoSegmentRecording(rec.frames, rec.durationSec, minGap);
+      activeSegmentId = rec.segments.length > 0 ? rec.segments[0].id : null;
+      selectSongSegment(activeSegmentId, true);
+      await persistSegmentsUpdate(rec);
+      document.getElementById('statusInfo').textContent = `✨ 已按 ${minGap}s 静音自动切分为 ${rec.segments.length} 首歌曲`;
+    }
+
+    async function splitSegmentAtPlayhead() {
+      if (!currentPlaybackRecord) return;
+      const rec = currentPlaybackRecord;
+      await ensureRecordFrames(rec);
+      const t = Number((playbackAudio.currentTime || 0).toFixed(2));
+      if (t <= 1 || t >= rec.durationSec - 1) {
+        alert('请先将播放指针移动到录音中间位置再拆分。');
+        return;
+      }
+
+      if (!Array.isArray(rec.segments) || rec.segments.length === 0) {
+        rec.segments = [{
+          id: 'seg_1',
+          title: '歌曲 #1',
+          startSec: 0,
+          endSec: Number(rec.durationSec.toFixed(2)),
+          stats: rec.stats
+        }];
+      }
+
+      const idx = rec.segments.findIndex(s => t > s.startSec + 1 && t < s.endSec - 1);
+      if (idx === -1) {
+        alert('当前播放指针离分段边界过近，请移动至少 1 秒后再拆分。');
+        return;
+      }
+
+      const target = rec.segments[idx];
+      const leftSeg = {
+        id: `seg_${Date.now().toString(36)}_a`,
+        title: target.title,
+        startSec: target.startSec,
+        endSec: t,
+        stats: computeStatsForRange(rec.frames, target.startSec, t)
+      };
+      const rightSeg = {
+        id: `seg_${Date.now().toString(36)}_b`,
+        title: `歌曲 #${rec.segments.length + 1}`,
+        startSec: t,
+        endSec: target.endSec,
+        stats: computeStatsForRange(rec.frames, t, target.endSec)
+      };
+
+      rec.segments.splice(idx, 1, leftSeg, rightSeg);
+      selectSongSegment(rightSeg.id, false);
+      await persistSegmentsUpdate(rec);
+      document.getElementById('statusInfo').textContent = `✂️ 已在 ${formatTimeSec(t)} 处拆分为两首歌曲`;
+    }
+
+    async function mergeActiveSegmentWithPrev() {
+      if (!currentPlaybackRecord || !activeSegmentId) return;
+      const rec = currentPlaybackRecord;
+      const idx = (rec.segments || []).findIndex(s => s.id === activeSegmentId);
+      if (idx <= 0) return;
+
+      const prev = rec.segments[idx - 1];
+      const curr = rec.segments[idx];
+      const merged = {
+        id: prev.id,
+        title: prev.title,
+        startSec: prev.startSec,
+        endSec: curr.endSec,
+        stats: computeStatsForRange(rec.frames || [], prev.startSec, curr.endSec)
+      };
+      rec.segments.splice(idx - 1, 2, merged);
+      selectSongSegment(merged.id, false);
+      await persistSegmentsUpdate(rec);
+      document.getElementById('statusInfo').textContent = `🔗 已合并为「${merged.title}」`;
+    }
+
+    async function renameActiveSegment() {
+      if (!currentPlaybackRecord || !activeSegmentId) return;
+      const rec = currentPlaybackRecord;
+      const seg = (rec.segments || []).find(s => s.id === activeSegmentId);
+      if (!seg) return;
+      const nextTitle = prompt('请输入歌曲名称：', seg.title);
+      if (nextTitle === null) return;
+      const trimmed = nextTitle.trim();
+      if (!trimmed) return;
+      seg.title = trimmed.slice(0, 60);
+      selectSongSegment(seg.id, false);
+      await persistSegmentsUpdate(rec);
+    }
+
+    resegmentBtn.addEventListener('click', resplitCurrentRecord);
+    splitAtPlayheadBtn.addEventListener('click', splitSegmentAtPlayhead);
+    mergePrevBtn.addEventListener('click', mergeActiveSegmentWithPrev);
+    renameSegmentBtn.addEventListener('click', renameActiveSegment);
+    pbZoomSelect.addEventListener('change', (e) => {
+      pbZoomMode = e.target.value;
+      pbManualScrollOffset = 0;
+      drawStudioPlayback();
+    });
 
     function resetPlaybackUI() {
+      activeSegmentId = null;
       pbMainNote.textContent = '--';
       pbMainNote.style.color = 'var(--text-muted)';
       pbFreq.textContent = '0.0 Hz (0 cents)';
       pbRecordTitle.textContent = '请选择左侧录音卡片';
       playbackTimeBadge.textContent = '00:00 / 00:00';
+      playbackSlider.min = 0;
       playbackSlider.value = 0;
       playbackSlider.max = 100;
       playbackPlayIcon.textContent = '▶️';
       playbackPlayText.textContent = '播放';
+      renderSongChaptersBar();
     }
 
     function selectRecordForPlayback(rec) {
       currentPlaybackRecord = rec;
-      renderSidebarList();
+      pbManualScrollOffset = 0;
+      const segs = Array.isArray(rec.segments) ? rec.segments : [];
+      // 超过 3 分钟的录音默认优先选中第一首歌曲分段，避免全段拥挤
+      activeSegmentId = (segs.length > 1 || (rec.durationSec > 180 && segs.length > 0))
+        ? segs[0].id
+        : null;
 
-      pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
+      renderSidebarList();
+      renderSongChaptersBar();
+
+      const scope = getActiveScope(rec);
       playbackAudio.src = rec.audioUrl;
       playbackAudio.playbackRate = parseFloat(pbSpeed.value);
-      playbackAudio.currentTime = 0;
-      playbackSlider.value = 0;
-      playbackSlider.max = rec.durationSec;
-      playbackTimeBadge.textContent = `00:00 / ${formatTimeSec(rec.durationSec)}`;
+      playbackAudio.currentTime = scope.startSec;
+      playbackSlider.min = scope.startSec;
+      playbackSlider.max = scope.endSec;
+      playbackSlider.value = scope.startSec;
+      playbackTimeBadge.textContent = `00:00 / ${formatTimeSec(scope.durationSec)}`;
+
+      if (scope.segment) {
+        const pct = (scope.segment.stats && scope.segment.stats.inTunePercent) || 0;
+        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}% (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+      } else {
+        pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
+      }
 
       pbDownloadBtn.onclick = () => downloadAudio(rec.id);
 
       drawStudioPlayback();
 
       if (!Array.isArray(rec.frames)) {
-        ensureRecordFrames(rec).then(() => {
-          if (currentPlaybackRecord && currentPlaybackRecord.id === rec.id && currentTab === 'studio') {
+        ensureRecordFrames(rec).then(async () => {
+          if (!currentPlaybackRecord || currentPlaybackRecord.id !== rec.id) return;
+          if (!Array.isArray(rec.segments) || rec.segments.length === 0) {
+            const minGap = parseFloat(autoGapSelect.value || '5');
+            rec.segments = autoSegmentRecording(rec.frames, rec.durationSec, minGap);
+            if (rec.segments.length > 1 || rec.durationSec > 180) {
+              activeSegmentId = rec.segments[0].id;
+              selectSongSegment(activeSegmentId, true);
+            } else {
+              renderSongChaptersBar();
+              drawStudioPlayback();
+            }
+            renderSidebarList();
+            saveRecordToDB(rec);
+            if (useServerStorage) saveSegmentsToServer(rec.id, rec.segments);
+          } else if (currentTab === 'studio') {
+            renderSongChaptersBar();
             drawStudioPlayback();
           }
         });
@@ -2171,6 +2810,8 @@
       const rec = recordingsHistory.find(r => r.id === id);
       if (!rec) return;
       selectRecordForPlayback(rec);
+      const scope = getActiveScope(rec);
+      playbackAudio.currentTime = scope.startSec;
       playbackAudio.play();
       playbackPlayIcon.textContent = '⏸️';
       playbackPlayText.textContent = '暂停';
@@ -2187,6 +2828,11 @@
       }
 
       if (playbackAudio.paused) {
+        const scope = getActiveScope();
+        if (playbackAudio.currentTime < scope.startSec || playbackAudio.currentTime >= scope.endSec - 0.1) {
+          playbackAudio.currentTime = scope.startSec;
+        }
+        pbManualScrollOffset = 0;
         playbackAudio.play();
         playbackPlayIcon.textContent = '⏸️';
         playbackPlayText.textContent = '暂停';
@@ -2200,6 +2846,7 @@
     playbackSlider.addEventListener('input', (e) => {
       if (!currentPlaybackRecord) return;
       const targetTime = parseFloat(e.target.value);
+      pbManualScrollOffset = 0;
       playbackAudio.currentTime = targetTime;
       drawStudioPlayback();
     });
@@ -2464,7 +3111,7 @@
       }
     }
 
-    // 绘制回放中心主舞台波形与指针
+    // 绘制回放中心主舞台波形与指针 (支持分曲窗口跟随、缩放与降采样)
     function drawStudioPlayback() {
       const h = playbackPianoCanvas.clientHeight;
       const w = playbackRollCanvas.clientWidth;
@@ -2511,24 +3158,113 @@
       }
 
       const rec = currentPlaybackRecord;
-      const duration = rec.durationSec;
-      const currentPlayTime = playbackAudio.currentTime || 0;
+      const scope = getActiveScope(rec);
+      let currentPlayTime = playbackAudio.currentTime || 0;
 
-      playbackSlider.value = currentPlayTime;
-      playbackTimeBadge.textContent = `${formatTimeSec(currentPlayTime)} / ${formatTimeSec(duration)}`;
+      // 若在单曲分段模式下播放到达片段末尾，自动暂停在该曲结束处
+      if (scope.segment && !playbackAudio.paused && currentPlayTime >= scope.endSec - 0.04) {
+        playbackAudio.pause();
+        currentPlayTime = scope.endSec;
+        playbackAudio.currentTime = scope.endSec;
+        playbackPlayIcon.textContent = '▶️';
+        playbackPlayText.textContent = '重播';
+        document.getElementById('statusInfo').textContent = `已播放完「${scope.segment.title}」`;
+      }
+
+      const clampedPlay = Math.max(scope.startSec, Math.min(scope.endSec, currentPlayTime));
+      playbackSlider.min = scope.startSec;
+      playbackSlider.max = scope.endSec;
+      playbackSlider.value = clampedPlay;
+      playbackTimeBadge.textContent = `${formatTimeSec(clampedPlay - scope.startSec)} / ${formatTimeSec(scope.durationSec)}`;
 
       if (!Array.isArray(rec.frames)) {
         pbRCtx.fillStyle = 'rgba(255, 255, 255, 0.45)';
         pbRCtx.font = '14px sans-serif';
         pbRCtx.textAlign = 'center';
-        pbRCtx.fillText('正在按需加载音高曲线...', w / 2, h / 2);
+        pbRCtx.fillText('正在按需加载与分段音高曲线...', w / 2, h / 2);
         return;
       }
 
       const frames = rec.frames;
-      const padLeft = 40;
-      const usableW = Math.max(100, w - padLeft - 40);
-      const pxPerSec = duration > 0 ? (usableW / duration) : 100;
+      const padLeft = 36;
+      const padRight = 24;
+      const usableW = Math.max(100, w - padLeft - padRight);
+      const scopeSpan = Math.max(0.5, scope.endSec - scope.startSec);
+
+      let viewStart = scope.startSec;
+      let viewEnd = scope.endSec;
+      if (pbZoomMode !== 'fit') {
+        const winSec = Math.min(parseFloat(pbZoomMode) || 15, scopeSpan);
+        const rawStart = clampedPlay - winSec * 0.35 + pbManualScrollOffset;
+        viewStart = Math.max(scope.startSec, Math.min(scope.endSec - winSec, rawStart));
+        viewEnd = Math.min(scope.endSec, viewStart + winSec);
+      }
+      pbViewStartSec = viewStart;
+      pbViewEndSec = viewEnd;
+
+      const viewSpan = Math.max(0.2, viewEnd - viewStart);
+      const pxPerSec = usableW / viewSpan;
+
+      // 顶部时间刻度尺
+      pbRCtx.fillStyle = 'rgba(11, 15, 25, 0.72)';
+      pbRCtx.fillRect(0, 0, w, 22);
+      pbRCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      pbRCtx.beginPath();
+      pbRCtx.moveTo(0, 22);
+      pbRCtx.lineTo(w, 22);
+      pbRCtx.stroke();
+
+      const niceSteps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+      const targetTicks = Math.max(4, Math.floor(usableW / 90));
+      let tickSec = niceSteps[niceSteps.length - 1];
+      for (const s of niceSteps) {
+        if (viewSpan / s <= targetTicks) {
+          tickSec = s;
+          break;
+        }
+      }
+      const firstTick = Math.ceil(viewStart / tickSec) * tickSec;
+      pbRCtx.font = '10px sans-serif';
+      pbRCtx.fillStyle = '#94a3b8';
+      pbRCtx.textAlign = 'center';
+      for (let t = firstTick; t <= viewEnd + 0.001; t += tickSec) {
+        const tx = padLeft + (t - viewStart) * pxPerSec;
+        pbRCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        pbRCtx.beginPath();
+        pbRCtx.moveTo(tx, 16);
+        pbRCtx.lineTo(tx, 22);
+        pbRCtx.stroke();
+        pbRCtx.fillText(formatTimeSec(t), tx, 10);
+      }
+
+      // 歌曲分界线标记
+      if (Array.isArray(rec.segments) && rec.segments.length > 1) {
+        pbRCtx.save();
+        pbRCtx.setLineDash([4, 4]);
+        pbRCtx.font = '11px sans-serif';
+        pbRCtx.textAlign = 'left';
+        for (const seg of rec.segments) {
+          if (seg.startSec > viewStart && seg.startSec < viewEnd) {
+            const sx = padLeft + (seg.startSec - viewStart) * pxPerSec;
+            pbRCtx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+            pbRCtx.lineWidth = 1.5;
+            pbRCtx.beginPath();
+            pbRCtx.moveTo(sx, 22);
+            pbRCtx.lineTo(sx, h);
+            pbRCtx.stroke();
+            pbRCtx.fillStyle = 'rgba(192, 132, 252, 0.9)';
+            pbRCtx.fillText(seg.title, sx + 5, 34);
+          }
+        }
+        pbRCtx.restore();
+      }
+
+      // 二分切片 + 密度自适应降采样渲染 (每帧最多 ~2400 点，确保 60fps 流畅)
+      const lo = lowerBoundTime(frames, viewStart * 1000);
+      const hi = upperBoundTime(frames, viewEnd * 1000);
+      const sliceLen = hi - lo;
+      const step = sliceLen > 2400 ? Math.ceil(sliceLen / 2400) : 1;
+      const drawDots = step === 1 && pxPerSec >= 14;
 
       pbRCtx.lineCap = 'round';
       pbRCtx.lineJoin = 'round';
@@ -2536,12 +3272,12 @@
       let inSegment = false;
       let lastX = 0;
       let lastY = 0;
+      let lastT = 0;
 
-      // 渲染整条录制的音高曲线
-      for (let i = 0; i < frames.length; i++) {
+      for (let i = lo; i < hi; i += step) {
         const frame = frames[i];
         const sec = frame.t / 1000;
-        const x = padLeft + sec * pxPerSec;
+        const x = padLeft + (sec - viewStart) * pxPerSec;
 
         if (frame.hasPitch) {
           const y = midiToY(frame.exactMidi, h, pbViewOffsetY);
@@ -2552,63 +3288,58 @@
           else if (absCents <= 15) strokeColor = '#38bdf8';
           else if (absCents <= 28) strokeColor = '#f59e0b';
 
-          if (!inSegment) {
+          if (!inSegment || (frame.t - lastT > 350 * step)) {
             inSegment = true;
           } else {
             pbRCtx.beginPath();
             pbRCtx.moveTo(lastX, lastY);
             pbRCtx.lineTo(x, y);
             pbRCtx.strokeStyle = strokeColor;
-            pbRCtx.lineWidth = 3.5;
+            pbRCtx.lineWidth = drawDots ? 3.5 : 2.5;
             pbRCtx.stroke();
           }
 
-          pbRCtx.beginPath();
-          pbRCtx.arc(x, y, 2.5, 0, Math.PI * 2);
-          pbRCtx.fillStyle = strokeColor;
-          pbRCtx.fill();
+          if (drawDots) {
+            pbRCtx.beginPath();
+            pbRCtx.arc(x, y, 2.3, 0, Math.PI * 2);
+            pbRCtx.fillStyle = strokeColor;
+            pbRCtx.fill();
+          }
 
           lastX = x;
           lastY = y;
+          lastT = frame.t;
         } else {
           inSegment = false;
         }
       }
 
       // 垂直播放指针光线 (Playhead)
-      const playheadX = padLeft + currentPlayTime * pxPerSec;
+      const playheadInView = currentPlayTime >= viewStart - 0.1 && currentPlayTime <= viewEnd + 0.1;
+      const playheadX = padLeft + (currentPlayTime - viewStart) * pxPerSec;
 
-      pbRCtx.beginPath();
-      pbRCtx.moveTo(playheadX, 0);
-      pbRCtx.lineTo(playheadX, h);
-      pbRCtx.strokeStyle = '#38bdf8';
-      pbRCtx.lineWidth = 2.5;
-      pbRCtx.shadowColor = '#38bdf8';
-      pbRCtx.shadowBlur = 10;
-      pbRCtx.stroke();
-      pbRCtx.shadowBlur = 0;
+      if (playheadInView) {
+        pbRCtx.beginPath();
+        pbRCtx.moveTo(playheadX, 0);
+        pbRCtx.lineTo(playheadX, h);
+        pbRCtx.strokeStyle = '#38bdf8';
+        pbRCtx.lineWidth = 2.5;
+        pbRCtx.shadowColor = '#38bdf8';
+        pbRCtx.shadowBlur = 10;
+        pbRCtx.stroke();
+        pbRCtx.shadowBlur = 0;
 
-      // 顶部小三角形指示标
-      pbRCtx.beginPath();
-      pbRCtx.moveTo(playheadX - 6, 0);
-      pbRCtx.lineTo(playheadX + 6, 0);
-      pbRCtx.lineTo(playheadX, 10);
-      pbRCtx.closePath();
-      pbRCtx.fillStyle = '#38bdf8';
-      pbRCtx.fill();
-
-      // 找到匹配帧，更新回放顶栏的音名与频率
-      const playMs = currentPlayTime * 1000;
-      let closestFrame = null;
-      let minDiff = 200;
-
-      for (let i = 0; i < frames.length; i++) {
-        const diff = Math.abs(frames[i].t - playMs);
-        if (diff < minDiff) {
-          minDiff = diff;
-          closestFrame = frames[i];
-        }
+        pbRCtx.beginPath();
+        pbRCtx.moveTo(playheadX - 6, 0);
+        pbRCtx.lineTo(playheadX + 6, 0);
+        pbRCtx.lineTo(playheadX, 10);
+        pbRCtx.closePath();
+        pbRCtx.fillStyle = '#38bdf8';
+        pbRCtx.fill();
       }
+
+      // 二分查找当前指针对应帧
+      const closestFrame = findClosestFrame(frames, currentPlayTime * 1000, 220);
 
       if (closestFrame && closestFrame.hasPitch) {
         const absCents = Math.abs(closestFrame.cents);
@@ -2622,14 +3353,16 @@
         const sign = closestFrame.cents > 0 ? '+' : '';
         pbFreq.textContent = `${closestFrame.freq.toFixed(1)} Hz (${sign}${closestFrame.cents} cents)`;
 
-        const activeY = midiToY(closestFrame.exactMidi, h, pbViewOffsetY);
-        pbRCtx.beginPath();
-        pbRCtx.arc(playheadX, activeY, 7, 0, Math.PI * 2);
-        pbRCtx.fillStyle = '#ffffff';
-        pbRCtx.shadowColor = '#10b981';
-        pbRCtx.shadowBlur = 14;
-        pbRCtx.fill();
-        pbRCtx.shadowBlur = 0;
+        if (playheadInView) {
+          const activeY = midiToY(closestFrame.exactMidi, h, pbViewOffsetY);
+          pbRCtx.beginPath();
+          pbRCtx.arc(playheadX, activeY, 7, 0, Math.PI * 2);
+          pbRCtx.fillStyle = '#ffffff';
+          pbRCtx.shadowColor = '#10b981';
+          pbRCtx.shadowBlur = 14;
+          pbRCtx.fill();
+          pbRCtx.shadowBlur = 0;
+        }
       } else {
         pbMainNote.textContent = '--';
         pbMainNote.style.color = 'var(--text-muted)';
@@ -2804,21 +3537,33 @@
       }
     });
 
-    // 回放中心画布点击快速跳转 (Seek) 或拖拽
+    // 回放中心画布点击快速跳转 (Seek)、垂直音域拖拽、水平时间浏览
+    let pbDragStartX = 0;
+    let pbStartScrollOffset = 0;
+    let pbDidDrag = false;
+
     playbackRollCanvas.addEventListener('mousedown', (e) => {
-      if (currentPlaybackRecord) {
-        const rect = playbackRollCanvas.getBoundingClientRect();
-        const clickX = e.clientX - rect.left;
-        const padLeft = 40;
-        const usableW = Math.max(100, playbackRollCanvas.clientWidth - padLeft - 40);
-        const ratio = Math.max(0, Math.min(1, (clickX - padLeft) / usableW));
-        playbackAudio.currentTime = ratio * currentPlaybackRecord.durationSec;
-        drawStudioPlayback();
-      }
       isPbDragging = true;
+      pbDidDrag = false;
+      pbDragStartX = e.clientX;
       pbDragStartY = e.clientY;
       pbStartOffsetY = pbViewOffsetY;
+      pbStartScrollOffset = pbManualScrollOffset;
     });
+
+    playbackRollCanvas.addEventListener('wheel', (e) => {
+      if (!currentPlaybackRecord || currentTab !== 'studio' || pbZoomMode === 'fit') return;
+      e.preventDefault();
+      const span = Math.max(1, pbViewEndSec - pbViewStartSec);
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const scope = getActiveScope();
+      pbManualScrollOffset += (delta / 300) * span;
+      const currentPlay = playbackAudio.currentTime || 0;
+      const winSec = Math.min(parseFloat(pbZoomMode) || 15, Math.max(0.5, scope.endSec - scope.startSec));
+      const base = currentPlay - winSec * 0.35;
+      pbManualScrollOffset = Math.max(scope.startSec - base, Math.min(scope.endSec - winSec - base, pbManualScrollOffset));
+      drawStudioPlayback();
+    }, { passive: false });
 
     window.addEventListener('mousemove', (e) => {
       if (isDraggingView && currentTab === 'trainer') {
@@ -2827,14 +3572,41 @@
         viewOffsetY = startOffsetY + deltaY / keyHeight;
       }
       if (isPbDragging && currentTab === 'studio') {
+        const deltaX = e.clientX - pbDragStartX;
         const deltaY = e.clientY - pbDragStartY;
+        if (Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4) {
+          pbDidDrag = true;
+        }
         const keyHeight = playbackRollCanvas.clientHeight / visibleSemitones;
         pbViewOffsetY = pbStartOffsetY + deltaY / keyHeight;
+
+        if (pbZoomMode !== 'fit' && currentPlaybackRecord) {
+          const usableW = Math.max(100, playbackRollCanvas.clientWidth - 60);
+          const span = Math.max(0.5, pbViewEndSec - pbViewStartSec);
+          const scope = getActiveScope();
+          const winSec = Math.min(parseFloat(pbZoomMode) || 15, Math.max(0.5, scope.endSec - scope.startSec));
+          const base = (playbackAudio.currentTime || 0) - winSec * 0.35;
+          const rawOff = pbStartScrollOffset - (deltaX / usableW) * span;
+          pbManualScrollOffset = Math.max(scope.startSec - base, Math.min(scope.endSec - winSec - base, rawOff));
+        }
         drawStudioPlayback();
       }
     });
 
-    window.addEventListener('mouseup', () => {
+    window.addEventListener('mouseup', (e) => {
+      if (isPbDragging && !pbDidDrag && currentPlaybackRecord && currentTab === 'studio' && e.target === playbackRollCanvas) {
+        const rect = playbackRollCanvas.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        const padLeft = 36;
+        const padRight = 24;
+        const usableW = Math.max(100, playbackRollCanvas.clientWidth - padLeft - padRight);
+        const ratio = Math.max(0, Math.min(1, (clickX - padLeft) / usableW));
+        const targetSec = pbViewStartSec + ratio * Math.max(0.2, pbViewEndSec - pbViewStartSec);
+        const scope = getActiveScope();
+        playbackAudio.currentTime = Math.max(scope.startSec, Math.min(scope.endSec, targetSec));
+        pbManualScrollOffset = 0;
+        drawStudioPlayback();
+      }
       isDraggingView = false;
       isPbDragging = false;
     });
@@ -2924,6 +3696,7 @@
               mimeType: rec.mimeType,
               frames: rec.frames,
               stats: rec.stats,
+              segments: rec.segments || [],
               createdAt: rec.createdAt || Date.now(),
               audioBase64
             })
