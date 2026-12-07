@@ -647,6 +647,10 @@
       flex-shrink: 0;
     }
 
+    .studio-sidebar.collapsed {
+      display: none;
+    }
+
     .sidebar-header {
       padding: 16px;
       border-bottom: 1px solid var(--card-border);
@@ -799,26 +803,32 @@
     .studio-player-bar {
       background: var(--panel-bg);
       border-bottom: 1px solid var(--card-border);
-      padding: 12px 24px;
+      padding: 10px 18px;
       display: flex;
       align-items: center;
-      gap: 16px;
+      gap: 10px 12px;
       flex-wrap: wrap;
     }
 
     .playback-info-box {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
+      min-width: 0;
     }
 
     .playback-main-note {
-      font-size: 2.4rem;
+      font-size: 2.05rem;
       font-weight: 800;
       color: var(--good);
-      line-height: 1;
-      min-width: 60px;
+      line-height: 36px;
+      height: 36px;
+      width: 78px;
+      min-width: 78px;
+      text-align: center;
+      flex-shrink: 0;
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
 
     .playback-meta-box {
@@ -827,17 +837,30 @@
       gap: 2px;
       font-size: 0.76rem;
       color: var(--text-muted);
+      width: 195px;
+      min-width: 195px;
+      flex-shrink: 0;
+    }
+
+    .playback-meta-box > div {
+      height: 18px;
+      line-height: 18px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .playback-slider-box {
-      flex: 1;
+      flex: 1 1 180px;
+      min-width: 170px;
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
 
     .playback-slider {
       flex: 1;
+      min-width: 60px;
       height: 6px;
       appearance: none;
       background: rgba(255, 255, 255, 0.2);
@@ -857,10 +880,13 @@
     }
 
     .playback-time-badge {
-      font-size: 0.84rem;
+      font-size: 0.82rem;
       color: var(--text-muted);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+      min-width: 92px;
+      text-align: right;
+      flex-shrink: 0;
     }
 
     /* 歌曲分段条 (Song Chapters Bar) */
@@ -971,9 +997,9 @@
       touch-action: none;
     }
 
-    /* 移动端侧栏切换按钮（桌面隐藏） */
+    /* 侧栏收起/展开按钮（全分辨率可用） */
     .mobile-sidebar-toggle {
-      display: none;
+      display: inline-flex;
     }
 
     /* 底部通用状态栏 */
@@ -1015,12 +1041,6 @@
       .studio-sidebar {
         width: 265px;
       }
-      .studio-sidebar.collapsed {
-        display: none;
-      }
-      .mobile-sidebar-toggle {
-        display: inline-flex;
-      }
     }
 
     @media (max-width: 960px) {
@@ -1050,11 +1070,15 @@
         gap: 8px;
       }
       .playback-main-note {
-        font-size: 1.85rem;
-        min-width: 46px;
+        font-size: 1.8rem;
+        width: 66px;
+        min-width: 66px;
+        height: 32px;
+        line-height: 32px;
       }
       .playback-meta-box {
         flex: 1;
+        width: auto;
         min-width: 140px;
       }
       .playback-slider-box {
@@ -1197,7 +1221,10 @@
       }
       .playback-main-note {
         font-size: 1.5rem;
-        min-width: 42px;
+        min-width: 48px;
+        width: 48px;
+        height: 26px;
+        line-height: 26px;
       }
       .song-chapters-bar {
         padding: 4px 12px;
@@ -1524,7 +1551,7 @@
           <div class="studio-player-bar">
             <div class="playback-info-box">
               <button class="btn mobile-sidebar-toggle" id="toggleSidebarBtn" title="展开/收起录音列表">
-                <span>📁</span> 列表
+                <span>📁</span> 收起列表
               </button>
               <button class="btn btn-primary" id="playbackToggleBtn">
                 <span id="playbackPlayIcon">▶️</span>
@@ -3257,6 +3284,7 @@
         const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
         pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${effStats.inTunePercent || 0}%${suffix})`;
       }
+      pbRecordTitle.title = pbRecordTitle.textContent;
     }
 
     function selectSongSegment(segId, autoSeek = true) {
@@ -3605,16 +3633,23 @@
       const pianoW = getPianoWidth();
       visibleSemitones = getVisibleSemitonesForHeight(h);
 
-      pianoCanvas.width = pianoW * dpr;
-      pianoCanvas.height = h * dpr;
-      pianoCanvas.style.width = `${pianoW}px`;
-      pianoCanvas.style.height = `${h}px`;
+      const pW = Math.round(pianoW * dpr);
+      const pH = Math.round(h * dpr);
+      if (pianoCanvas.width !== pW || pianoCanvas.height !== pH) {
+        pianoCanvas.width = pW;
+        pianoCanvas.height = pH;
+        pianoCanvas.style.width = `${pianoW}px`;
+        pianoCanvas.style.height = `${h}px`;
+      }
 
       const rollWidth = Math.max(0, w - pianoW);
-      rollCanvas.width = rollWidth * dpr;
-      rollCanvas.height = h * dpr;
-      rollCanvas.style.width = `${rollWidth}px`;
-      rollCanvas.style.height = `${h}px`;
+      const rW = Math.round(rollWidth * dpr);
+      if (rollCanvas.width !== rW || rollCanvas.height !== pH) {
+        rollCanvas.width = rW;
+        rollCanvas.height = pH;
+        rollCanvas.style.width = `${rollWidth}px`;
+        rollCanvas.style.height = `${h}px`;
+      }
 
       pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3630,16 +3665,23 @@
       const pianoW = getPianoWidth();
       visibleSemitones = getVisibleSemitonesForHeight(h);
 
-      playbackPianoCanvas.width = pianoW * dpr;
-      playbackPianoCanvas.height = h * dpr;
-      playbackPianoCanvas.style.width = `${pianoW}px`;
-      playbackPianoCanvas.style.height = `${h}px`;
+      const pW = Math.round(pianoW * dpr);
+      const pH = Math.round(h * dpr);
+      if (playbackPianoCanvas.width !== pW || playbackPianoCanvas.height !== pH) {
+        playbackPianoCanvas.width = pW;
+        playbackPianoCanvas.height = pH;
+        playbackPianoCanvas.style.width = `${pianoW}px`;
+        playbackPianoCanvas.style.height = `${h}px`;
+      }
 
       const rollWidth = Math.max(0, w - pianoW);
-      playbackRollCanvas.width = rollWidth * dpr;
-      playbackRollCanvas.height = h * dpr;
-      playbackRollCanvas.style.width = `${rollWidth}px`;
-      playbackRollCanvas.style.height = `${h}px`;
+      const rW = Math.round(rollWidth * dpr);
+      if (playbackRollCanvas.width !== rW || playbackRollCanvas.height !== pH) {
+        playbackRollCanvas.width = rW;
+        playbackRollCanvas.height = pH;
+        playbackRollCanvas.style.width = `${rollWidth}px`;
+        playbackRollCanvas.style.height = `${h}px`;
+      }
 
       pbPCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       pbRCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
