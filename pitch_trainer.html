@@ -889,26 +889,26 @@
       flex-shrink: 0;
     }
 
-    /* 歌曲分段条 (Song Chapters Bar) */
+    /* 歌曲分段条 (Song Chapters Bar)：曲目单独占第一行，视图与切分工具占第二行 */
     .song-chapters-bar {
       background: rgba(15, 21, 35, 0.92);
       border-bottom: 1px solid var(--card-border);
-      padding: 8px 20px;
+      padding: 7px 18px;
       display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 7px;
     }
 
     .chapters-scroll {
-      flex: 1;
-      min-width: 240px;
+      width: 100%;
+      min-width: 0;
       display: flex;
       align-items: center;
       gap: 8px;
       overflow-x: auto;
       padding-bottom: 2px;
+      -webkit-overflow-scrolling: touch;
     }
 
     .chapters-scroll::-webkit-scrollbar {
@@ -961,8 +961,10 @@
     }
 
     .chapter-tools {
+      width: 100%;
       display: flex;
       align-items: center;
+      justify-content: flex-start;
       gap: 6px;
       flex-wrap: wrap;
     }
@@ -1090,9 +1092,7 @@
         gap: 6px;
       }
       .chapters-scroll {
-        flex-basis: 100%;
         width: 100%;
-        -webkit-overflow-scrolling: touch;
       }
       .chapter-tools {
         width: 100%;
@@ -1316,11 +1316,12 @@
         flex-shrink: 0;
       }
       .song-chapters-bar {
+        flex-direction: row;
         flex-wrap: nowrap;
+        align-items: center;
         gap: 8px;
       }
       .chapters-scroll {
-        flex-basis: auto;
         width: auto;
         flex: 1 1 0%;
         min-width: 0;
@@ -1595,6 +1596,7 @@
               <div class="control-item" style="padding: 3px 7px;">
                 <label for="pbZoomSelect">视图:</label>
                 <select id="pbZoomSelect">
+                  <option value="8">跟随 8s</option>
                   <option value="15" selected>跟随 15s</option>
                   <option value="30">跟随 30s</option>
                   <option value="60">跟随 60s</option>
@@ -3303,6 +3305,7 @@
       }
 
       updatePlaybackTitle(currentPlaybackRecord, scope);
+      syncPlaybackButtonState();
       renderSongChaptersBar();
       drawStudioPlayback();
     }
@@ -3451,6 +3454,28 @@
       drawStudioPlayback();
     });
 
+    function syncPlaybackButtonState() {
+      if (!currentPlaybackRecord || playbackAudio.paused) {
+        playbackPlayIcon.textContent = '▶️';
+        if (!currentPlaybackRecord) {
+          playbackPlayText.textContent = '播放';
+          return;
+        }
+        const scope = getActiveScope(currentPlaybackRecord);
+        const cur = playbackAudio.currentTime || 0;
+        if (scope.durationSec > 0.2 && cur >= scope.endSec - 0.1) {
+          playbackPlayText.textContent = '重播';
+        } else if (cur > scope.startSec + 0.15) {
+          playbackPlayText.textContent = '继续';
+        } else {
+          playbackPlayText.textContent = '播放';
+        }
+      } else {
+        playbackPlayIcon.textContent = '⏸️';
+        playbackPlayText.textContent = '暂停';
+      }
+    }
+
     function resetPlaybackUI() {
       activeSegmentId = null;
       pbMainNote.textContent = '--';
@@ -3461,12 +3486,12 @@
       playbackSlider.min = 0;
       playbackSlider.value = 0;
       playbackSlider.max = 100;
-      playbackPlayIcon.textContent = '▶️';
-      playbackPlayText.textContent = '播放';
+      syncPlaybackButtonState();
       renderSongChaptersBar();
     }
 
     function selectRecordForPlayback(rec) {
+      playbackAudio.pause();
       currentPlaybackRecord = rec;
       pbManualScrollOffset = 0;
       const segs = Array.isArray(rec.segments) ? rec.segments : [];
@@ -3488,6 +3513,7 @@
       playbackTimeBadge.textContent = `00:00 / ${formatTimeSec(scope.durationSec)}`;
 
       updatePlaybackTitle(rec, scope);
+      syncPlaybackButtonState();
 
       pbDownloadBtn.onclick = () => downloadAudio(rec.id);
 
@@ -3528,8 +3554,7 @@
       const scope = getActiveScope(rec);
       playbackAudio.currentTime = scope.startSec;
       playbackAudio.play();
-      playbackPlayIcon.textContent = '⏸️';
-      playbackPlayText.textContent = '暂停';
+      syncPlaybackButtonState();
     };
 
     playbackToggleBtn.addEventListener('click', () => {
@@ -3549,13 +3574,10 @@
         }
         pbManualScrollOffset = 0;
         playbackAudio.play();
-        playbackPlayIcon.textContent = '⏸️';
-        playbackPlayText.textContent = '暂停';
       } else {
         playbackAudio.pause();
-        playbackPlayIcon.textContent = '▶️';
-        playbackPlayText.textContent = '继续';
       }
+      syncPlaybackButtonState();
     });
 
     playbackSlider.addEventListener('input', (e) => {
@@ -3563,6 +3585,7 @@
       const targetTime = parseFloat(e.target.value);
       pbManualScrollOffset = 0;
       playbackAudio.currentTime = targetTime;
+      syncPlaybackButtonState();
       drawStudioPlayback();
     });
 
@@ -3570,17 +3593,22 @@
       playbackAudio.playbackRate = parseFloat(e.target.value);
     });
 
+    playbackAudio.addEventListener('play', () => {
+      syncPlaybackButtonState();
+    });
+
     playbackAudio.addEventListener('ended', () => {
-      playbackPlayIcon.textContent = '▶️';
-      playbackPlayText.textContent = '重播';
+      syncPlaybackButtonState();
       drawStudioPlayback();
     });
 
     playbackAudio.addEventListener('pause', () => {
+      syncPlaybackButtonState();
       if (currentTab === 'studio') drawStudioPlayback();
     });
 
     playbackAudio.addEventListener('seeked', () => {
+      syncPlaybackButtonState();
       if (currentTab === 'studio') drawStudioPlayback();
     });
 
