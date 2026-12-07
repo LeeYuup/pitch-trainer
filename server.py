@@ -2,11 +2,14 @@
 """Lightweight SQLite + file-backed API server for Pitch Trainer recordings."""
 
 import base64
+import bisect
+from collections import OrderedDict
 from contextlib import contextmanager
 import json
 import os
 import re
 import sqlite3
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -22,6 +25,82 @@ STATIC_HTML_ROUTES = {
     "/pitch_trainer.html": "pitch_trainer.html",
     "/index.html": "index.html",
 }
+_COMPACT_CACHE = OrderedDict()
+_COMPACT_CACHE_LOCK = threading.Lock()
+_COMPACT_CACHE_MAX = 6
+
+
+def _invalidate_compact_cache(rec_id=None):
+    with _COMPACT_CACHE_LOCK:
+        if rec_id is None:
+            _COMPACT_CACHE.clear()
+        else:
+            _COMPACT_CACHE.pop(rec_id, None)
+
+
+def _build_compact_from_frames(raw_frames):
+    compact = []
+    for f in raw_frames:
+        t = f.get("t", 0)
+        if f.get("hasPitch") and f.get("exactMidi") is not None:
+            compact.append([t, round(float(f["exactMidi"]), 2)])
+        else:
+            compact.append([t])
+    return compact
+
+
+def _get_compact_frames(rec_id, frames_json_str, compact_json_str=""):
+    with _COMPACT_CACHE_LOCK:
+        cached = _COMPACT_CACHE.get(rec_id)
+        if cached is not None:
+            _COMPACT_CACHE.move_to_end(rec_id)
+            return cached
+
+    if compact_json_str:
+        compact = json.loads(compact_json_str)
+        times = [item[0] for item in compact]
+        compact_bytes = compact_json_str.encode("utf-8")
+    else:
+        raw_frames = json.loads(frames_json_str or "[]")
+        compact = _build_compact_from_frames(raw_frames)
+        times = [item[0] for item in compact]
+        compact_str = json.dumps(compact, separators=(",", ":"))
+        compact_bytes = compact_str.encode("utf-8")
+        try:
+            with get_conn() as conn:
+                conn.execute(
+                    "UPDATE recordings SET compact_frames_json = ? WHERE id = ?",
+                    (compact_str, rec_id),
+                )
+        except Exception:
+            pass
+
+    entry = (times, compact, compact_bytes)
+
+    with _COMPACT_CACHE_LOCK:
+        _COMPACT_CACHE[rec_id] = entry
+        _COMPACT_CACHE.move_to_end(rec_id)
+        while len(_COMPACT_CACHE) > _COMPACT_CACHE_MAX:
+            _COMPACT_CACHE.popitem(last=False)
+    return entry
+
+
+def _warm_latest_cache():
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT id FROM recordings WHERE compact_frames_json = '' ORDER BY created_at DESC"
+            ).fetchall()
+        for r in rows:
+            with get_conn() as conn:
+                row = conn.execute(
+                    "SELECT id, frames_json, compact_frames_json FROM recordings WHERE id = ?",
+                    (r["id"],),
+                ).fetchone()
+            if row and not row["compact_frames_json"]:
+                _get_compact_frames(row["id"], row["frames_json"], "")
+    except Exception:
+        pass
 
 
 def _parse_segments(raw_text):
@@ -49,6 +128,7 @@ def init_storage():
                 mime_type TEXT NOT NULL,
                 audio_filename TEXT NOT NULL,
                 frames_json TEXT NOT NULL,
+                compact_frames_json TEXT NOT NULL DEFAULT '',
                 stats_json TEXT NOT NULL,
                 segments_json TEXT NOT NULL DEFAULT '[]',
                 created_at INTEGER NOT NULL
@@ -62,6 +142,10 @@ def init_storage():
         if "segments_json" not in cols:
             conn.execute(
                 "ALTER TABLE recordings ADD COLUMN segments_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        if "compact_frames_json" not in cols:
+            conn.execute(
+                "ALTER TABLE recordings ADD COLUMN compact_frames_json TEXT NOT NULL DEFAULT ''"
             )
         conn.commit()
     finally:
@@ -91,17 +175,20 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
-    def _send_json(self, status, payload):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    def _send_raw_json_bytes(self, status, body_bytes):
         self.send_response(status)
         self._send_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body_bytes)))
         self.end_headers()
         try:
-            self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+            self.wfile.write(body_bytes)
+        except (BrokenPipeError, ConnectionResetError, OSError):
             pass
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_raw_json_bytes(status, body)
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -305,28 +392,69 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})$", path)
         if m:
             rec_id = m.group(1)
+            qs = parse_qs(parsed.query)
+            compact_mode = qs.get("compact", ["0"])[0] in ("1", "true", "yes")
+            start_s = qs.get("start", [None])[0]
+            end_s = qs.get("end", [None])[0]
             with get_conn() as conn:
-                row = conn.execute(
-                    "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, segments_json, created_at "
-                    "FROM recordings WHERE id = ?",
-                    (rec_id,),
-                ).fetchone()
+                if compact_mode:
+                    row = conn.execute(
+                        "SELECT id, time_str, duration_sec, mime_type, compact_frames_json, stats_json, segments_json, created_at "
+                        "FROM recordings WHERE id = ?",
+                        (rec_id,),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT id, time_str, duration_sec, mime_type, frames_json, stats_json, segments_json, created_at "
+                        "FROM recordings WHERE id = ?",
+                        (rec_id,),
+                    ).fetchone()
             if not row:
                 return self._send_json(404, {"error": "Recording not found"})
-            return self._send_json(
-                200,
-                {
-                    "id": row["id"],
-                    "timeStr": row["time_str"],
-                    "durationSec": row["duration_sec"],
-                    "mimeType": row["mime_type"],
-                    "audioUrl": f"/api/recordings/{row['id']}/audio",
-                    "frames": json.loads(row["frames_json"]),
-                    "stats": json.loads(row["stats_json"]),
-                    "segments": _parse_segments(row["segments_json"]),
-                    "createdAt": row["created_at"],
-                },
-            )
+
+            if compact_mode:
+                compact_str = row["compact_frames_json"]
+                if compact_str and start_s is None and end_s is None:
+                    frames_raw = compact_str.encode("utf-8")
+                else:
+                    frames_json_fallback = ""
+                    if not compact_str:
+                        with get_conn() as conn:
+                            frow = conn.execute(
+                                "SELECT frames_json FROM recordings WHERE id = ?",
+                                (rec_id,),
+                            ).fetchone()
+                            frames_json_fallback = frow["frames_json"] if frow else "[]"
+                    times, compact, compact_bytes = _get_compact_frames(
+                        rec_id, frames_json_fallback, compact_str
+                    )
+                    if start_s is not None or end_s is not None:
+                        try:
+                            lo = bisect.bisect_left(times, float(start_s) * 1000.0) if start_s is not None else 0
+                            hi = bisect.bisect_right(times, float(end_s) * 1000.0) if end_s is not None else len(compact)
+                        except ValueError:
+                            return self._send_json(400, {"error": "Invalid start/end range"})
+                        frames_raw = json.dumps(compact[lo:hi], separators=(",", ":")).encode("utf-8")
+                    else:
+                        frames_raw = compact_bytes
+                frames_key = b'"compactFrames":'
+            else:
+                frames_raw = (row["frames_json"] or "[]").encode("utf-8")
+                frames_key = b'"frames":'
+
+            stats_raw = (row["stats_json"] or "{}").encode("utf-8")
+            segs_raw = (row["segments_json"] or "[]").encode("utf-8")
+            head = (
+                f'{{"id":{json.dumps(row["id"])}'
+                f',"timeStr":{json.dumps(row["time_str"])}'
+                f',"durationSec":{json.dumps(row["duration_sec"])}'
+                f',"mimeType":{json.dumps(row["mime_type"])}'
+                f',"audioUrl":{json.dumps(f"/api/recordings/{row["id"]}/audio")}'
+                f',"createdAt":{json.dumps(row["created_at"])}'
+                f','
+            ).encode("utf-8")
+            body = b"".join([head, frames_key, frames_raw, b',"stats":', stats_raw, b',"segments":', segs_raw, b"}"])
+            return self._send_raw_json_bytes(200, body)
 
         m = re.match(r"^/api/recordings/([A-Za-z0-9_-]{1,80})/audio$", path)
         if m:
@@ -418,12 +546,13 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         with open(audio_path, "wb") as f:
             f.write(audio_bytes)
 
+        compact_str = json.dumps(_build_compact_from_frames(frames), separators=(",", ":"))
         with get_conn() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO recordings
-                (id, time_str, duration_sec, mime_type, audio_filename, frames_json, stats_json, segments_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, time_str, duration_sec, mime_type, audio_filename, frames_json, compact_frames_json, stats_json, segments_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     rec_id,
@@ -432,12 +561,14 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                     mime_type,
                     filename,
                     json.dumps(frames, ensure_ascii=False),
+                    compact_str,
                     json.dumps(stats, ensure_ascii=False),
                     json.dumps(segments, ensure_ascii=False),
                     created_at,
                 ),
             )
 
+        _invalidate_compact_cache(rec_id)
         return self._send_json(
             201,
             {"id": rec_id, "audioUrl": f"/api/recordings/{rec_id}/audio"},
@@ -485,6 +616,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                 rows = conn.execute("SELECT audio_filename FROM recordings").fetchall()
                 conn.execute("DELETE FROM recordings")
                 conn.commit()
+            _invalidate_compact_cache(None)
             for row in rows:
                 p = os.path.join(AUDIO_DIR, row["audio_filename"])
                 if os.path.isfile(p):
@@ -501,6 +633,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
                 ).fetchone()
                 conn.execute("DELETE FROM recordings WHERE id = ?", (rec_id,))
                 conn.commit()
+            _invalidate_compact_cache(rec_id)
             if row:
                 p = os.path.join(AUDIO_DIR, row["audio_filename"])
                 if os.path.isfile(p):
@@ -515,6 +648,7 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     init_storage()
+    threading.Thread(target=_warm_latest_cache, daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", API_PORT), PitchAPIHandler)
     print(f"Pitch Trainer API listening on 127.0.0.1:{API_PORT}, DB={DB_PATH}", flush=True)
     server.serve_forever()

@@ -28,6 +28,40 @@
       user-select: none;
       -webkit-user-select: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+    }
+
+    *::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    *::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.45);
+    }
+
+    .header-right-controls,
+    .trainer-actions-bar,
+    .chapters-scroll,
+    .chapter-tools {
+      scrollbar-width: none;
+    }
+
+    .header-right-controls::-webkit-scrollbar,
+    .trainer-actions-bar::-webkit-scrollbar,
+    .chapters-scroll::-webkit-scrollbar,
+    .chapter-tools::-webkit-scrollbar {
+      display: none;
     }
 
     body {
@@ -973,13 +1007,25 @@
        ------------------------------------------------------------- */
     @media (max-width: 1200px) {
       .studio-sidebar {
-        width: 310px;
+        width: 290px;
+      }
+    }
+
+    @media (max-width: 1024px) {
+      .studio-sidebar {
+        width: 265px;
+      }
+      .studio-sidebar.collapsed {
+        display: none;
+      }
+      .mobile-sidebar-toggle {
+        display: inline-flex;
       }
     }
 
     @media (max-width: 960px) {
       header {
-        padding: 8px 12px;
+        padding: 8px 14px;
         gap: 8px;
       }
       .brand-section {
@@ -990,41 +1036,11 @@
       }
       .header-right-controls {
         width: 100%;
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        gap: 6px;
-        padding-bottom: 2px;
-        -webkit-overflow-scrolling: touch;
-      }
-      .header-right-controls .control-item {
-        flex-shrink: 0;
-      }
-      .studio-page {
-        flex-direction: column;
-      }
-      .studio-sidebar {
-        width: 100%;
-        max-height: 34dvh;
-        border-right: none;
-        border-bottom: 1px solid var(--card-border);
-      }
-      .studio-sidebar.collapsed {
-        display: none;
-      }
-      .sidebar-header {
-        padding: 10px 12px;
-        gap: 8px;
         flex-wrap: wrap;
-      }
-      .sidebar-list {
-        padding: 10px 12px;
-        gap: 8px;
-      }
-      .mobile-sidebar-toggle {
-        display: inline-flex;
+        gap: 6px;
       }
       .studio-player-bar {
-        padding: 8px 12px;
+        padding: 8px 14px;
         gap: 8px 10px;
       }
       .playback-info-box {
@@ -1043,10 +1059,10 @@
       }
       .playback-slider-box {
         width: 100%;
-        min-width: 180px;
+        min-width: 160px;
       }
       .song-chapters-bar {
-        padding: 6px 12px;
+        padding: 6px 14px;
         gap: 6px;
       }
       .chapters-scroll {
@@ -1056,17 +1072,49 @@
       }
       .chapter-tools {
         width: 100%;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .studio-page {
+        flex-direction: column;
+      }
+      .studio-sidebar {
+        width: 100%;
+        max-height: 30dvh;
+        border-right: none;
+        border-bottom: 1px solid var(--card-border);
+      }
+      .sidebar-header {
+        padding: 8px 12px;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .sidebar-list {
+        padding: 8px 12px;
+        gap: 8px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .header-right-controls {
         flex-wrap: nowrap;
         overflow-x: auto;
-        padding-bottom: 2px;
+        -webkit-overflow-scrolling: touch;
+      }
+      .header-right-controls .control-item {
+        flex-shrink: 0;
+      }
+      .chapter-tools {
+        flex-wrap: nowrap;
+        overflow-x: auto;
         -webkit-overflow-scrolling: touch;
       }
       .chapter-tools > * {
         flex-shrink: 0;
       }
-    }
-
-    @media (max-width: 640px) {
       .brand-icon {
         width: 28px;
         height: 28px;
@@ -1565,7 +1613,7 @@
   </footer>
 
   <!-- 隐藏的原声音频播放器 -->
-  <audio id="playbackAudio" preload="auto"></audio>
+  <audio id="playbackAudio" preload="metadata"></audio>
 
   <script>
     /* ==========================================================================
@@ -1956,8 +2004,9 @@
         pageStudio.classList.add('active');
         pageTrainer.classList.remove('active');
         resizeStudioCanvases();
-        // 如果有选中的录音，重绘
-        if (currentPlaybackRecord) {
+        if (!currentPlaybackRecord && recordingsHistory.length > 0) {
+          selectRecordForPlayback(recordingsHistory[0]);
+        } else if (currentPlaybackRecord) {
           drawStudioPlayback();
         }
       }
@@ -2189,6 +2238,36 @@
       }
     }
 
+    function inflateCompactFrames(compactList) {
+      if (!Array.isArray(compactList)) return [];
+      const out = new Array(compactList.length);
+      for (let i = 0; i < compactList.length; i++) {
+        const item = compactList[i];
+        const t = item[0];
+        if (item.length > 1 && item[1] !== null && item[1] !== undefined) {
+          const exactMidi = item[1];
+          const nearestMidi = Math.round(exactMidi);
+          const semitone = ((nearestMidi % 12) + 12) % 12;
+          const octave = Math.floor(nearestMidi / 12) - 1;
+          const freq = midiToFreq(exactMidi, a4Frequency);
+          const targetFreq = midiToFreq(nearestMidi, a4Frequency);
+          out[i] = {
+            t,
+            exactMidi,
+            nearestMidi,
+            noteName: NOTE_NAMES[semitone] + octave,
+            freq,
+            targetFreq,
+            cents: Math.round((exactMidi - nearestMidi) * 100),
+            hasPitch: true
+          };
+        } else {
+          out[i] = { t, exactMidi: null, nearestMidi: null, noteName: '--', freq: 0, targetFreq: 0, cents: 0, hasPitch: false };
+        }
+      }
+      return out;
+    }
+
     async function ensureRecordFrames(rec) {
       if (!rec || Array.isArray(rec.frames)) return rec && rec.frames ? rec.frames : [];
       if (!useServerStorage) {
@@ -2198,10 +2277,14 @@
       if (rec._framesPromise) return rec._framesPromise;
       rec._framesPromise = (async () => {
         try {
-          const res = await fetch(apiUrl(`/api/recordings/${encodeURIComponent(rec.id)}`), { cache: 'no-store' });
+          const res = await fetch(apiUrl(`/api/recordings/${encodeURIComponent(rec.id)}?compact=1`), { cache: 'no-store' });
           if (res.ok) {
             const detail = await res.json();
-            rec.frames = Array.isArray(detail.frames) ? detail.frames : [];
+            if (Array.isArray(detail.compactFrames)) {
+              rec.frames = inflateCompactFrames(detail.compactFrames);
+            } else {
+              rec.frames = Array.isArray(detail.frames) ? detail.frames : [];
+            }
             if (Array.isArray(detail.segments) && detail.segments.length > 0) {
               rec.segments = detail.segments;
             }
@@ -4339,7 +4422,9 @@
 
       if (recordingsHistory.length > 0) {
         renderSidebarList();
-        selectRecordForPlayback(recordingsHistory[0]);
+        if (currentTab === 'studio') {
+          selectRecordForPlayback(recordingsHistory[0]);
+        }
       }
     })();
 
