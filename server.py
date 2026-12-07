@@ -13,9 +13,15 @@ from urllib.parse import parse_qs, urlparse
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 AUDIO_DIR = os.path.join(DATA_DIR, "audio")
 DB_PATH = os.path.join(DATA_DIR, "recordings.db")
+STATIC_DIR = os.environ.get("STATIC_DIR", os.path.dirname(os.path.abspath(__file__)))
 API_PORT = int(os.environ.get("API_PORT", "8896"))
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 CHUNK_SIZE = 65536
+STATIC_HTML_ROUTES = {
+    "/": "pitch_trainer.html",
+    "/pitch_trainer.html": "pitch_trainer.html",
+    "/index.html": "index.html",
+}
 
 
 def _parse_segments(raw_text):
@@ -179,9 +185,35 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _send_static_html(self, filename, head_only=False):
+        file_path = os.path.join(STATIC_DIR, filename)
+        if not os.path.isfile(file_path):
+            return self._send_json(404, {"error": "Static file not found"})
+        with open(file_path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if not head_only:
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+
     def do_HEAD(self):
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path in STATIC_HTML_ROUTES:
+            return self._send_static_html(STATIC_HTML_ROUTES[path], head_only=True)
+
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         if path == "/api/health":
             self.send_response(200)
@@ -228,6 +260,15 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path in STATIC_HTML_ROUTES:
+            return self._send_static_html(STATIC_HTML_ROUTES[path])
+
+        if path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
 
         if path == "/api/health":
             return self._send_json(200, {"status": "ok"})

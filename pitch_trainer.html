@@ -1300,6 +1300,16 @@
       </div>
 
       <div class="control-item">
+        <label for="vocalFloorSelect">人声下限:</label>
+        <select id="vocalFloorSelect" title="过滤低于此频率的伴奏贝斯/底鼓/低八度误判">
+          <option value="92" selected>标准 F#2 (92 Hz)</option>
+          <option value="75">低男声 D2 (75 Hz)</option>
+          <option value="125">女声/高音 B2 (125 Hz)</option>
+          <option value="55">全频 A1 (55 Hz)</option>
+        </select>
+      </div>
+
+      <div class="control-item">
         <label for="toneType">参考音色:</label>
         <select id="toneType">
           <option value="sine" selected>正弦波 (纯音)</option>
@@ -1346,6 +1356,10 @@
         <button class="btn" id="freezeBtn">
           <span id="freezeIcon">⏸️</span>
           <span id="freezeText">暂停冻结</span>
+        </button>
+
+        <button class="btn btn-active" id="ktvModeBtn" title="开启高通滤波、防低八度跳变与人声平滑（适合KTV伴奏混响环境）">
+          <span>🎛️</span> <span id="ktvModeText">KTV抗八度: 开</span>
         </button>
 
         <button class="btn" id="clearBtn" title="清空当前实时波形">
@@ -1521,6 +1535,7 @@
                   <option value="12">12s</option>
                 </select>
               </div>
+              <button class="btn btn-active chapter-tool-btn" id="studioCleanBtn" title="过滤现有录音中的低频伴奏串音、八度毛刺并重算有效达标率">🎛️ 抗八度净化: 开</button>
               <button class="btn chapter-tool-btn" id="resegmentBtn" title="按所选静音间隔重新识别歌曲分段">✨ 自动切分</button>
               <button class="btn chapter-tool-btn" id="splitAtPlayheadBtn" title="在当前播放指针处拆分为两首歌">✂️ 此处拆分</button>
               <button class="btn chapter-tool-btn" id="mergePrevBtn" title="将当前选中的歌曲与上一首合并">🔗 合并</button>
@@ -1604,14 +1619,32 @@
     }
 
     /* ==========================================================================
-       2. YIN 基频检测算法
+       2. YIN 基频检测算法（支持音域限频与防八度跳变）
        ========================================================================== */
-    function yinPitch(buffer, sampleRate, threshold = 0.12) {
+    function findYinDipAround(yinBuffer, centerTau, halfSize, maxThreshold = 0.25) {
+      const lo = Math.max(2, Math.floor(centerTau * 0.88));
+      const hi = Math.min(halfSize - 2, Math.ceil(centerTau * 1.12));
+      let bestTau = -1;
+      let bestVal = maxThreshold;
+      for (let t = lo; t <= hi; t++) {
+        if (yinBuffer[t] < bestVal) {
+          bestVal = yinBuffer[t];
+          bestTau = t;
+        }
+      }
+      return bestTau;
+    }
+
+    function yinPitch(buffer, sampleRate, threshold = 0.12, minFreq = 55, maxFreq = 1250, prevMidi = null, ktvMode = true) {
       const bufferSize = buffer.length;
       const halfSize = Math.floor(bufferSize / 2);
-      const yinBuffer = new Float32Array(halfSize);
+      const minTau = Math.max(2, Math.floor(sampleRate / Math.max(200, maxFreq)));
+      const maxTau = Math.min(halfSize - 1, Math.ceil(sampleRate / Math.max(40, minFreq)));
+      if (minTau >= maxTau) return -1;
 
-      for (let tau = 0; tau < halfSize; tau++) {
+      const yinBuffer = new Float32Array(maxTau + 2);
+
+      for (let tau = 0; tau <= maxTau + 1; tau++) {
         let sum = 0;
         for (let i = 0; i < halfSize; i++) {
           const delta = buffer[i] - buffer[i + tau];
@@ -1622,15 +1655,15 @@
 
       yinBuffer[0] = 1;
       let runningSum = 0;
-      for (let tau = 1; tau < halfSize; tau++) {
+      for (let tau = 1; tau <= maxTau + 1; tau++) {
         runningSum += yinBuffer[tau];
-        yinBuffer[tau] = (yinBuffer[tau] * tau) / runningSum;
+        yinBuffer[tau] = runningSum > 0 ? (yinBuffer[tau] * tau) / runningSum : 1;
       }
 
       let tauBest = -1;
-      for (let tau = 2; tau < halfSize; tau++) {
+      for (let tau = minTau; tau <= maxTau; tau++) {
         if (yinBuffer[tau] < threshold) {
-          while (tau + 1 < halfSize && yinBuffer[tau + 1] < yinBuffer[tau]) {
+          while (tau + 1 <= maxTau && yinBuffer[tau + 1] < yinBuffer[tau]) {
             tau++;
           }
           tauBest = tau;
@@ -1640,28 +1673,47 @@
 
       if (tauBest === -1) {
         let minVal = 1;
-        for (let tau = 2; tau < halfSize; tau++) {
+        for (let tau = minTau; tau <= maxTau; tau++) {
           if (yinBuffer[tau] < minVal) {
             minVal = yinBuffer[tau];
             tauBest = tau;
           }
         }
-        if (minVal > 0.35) return -1;
+        const fallbackMax = ktvMode ? 0.24 : 0.35;
+        if (minVal > fallbackMax) return -1;
+      }
+
+      // 防八度/次谐波跳变：若与前一帧相差约一八度以上，检查半周期 (高八度) 是否存在有效谷值
+      if (ktvMode && prevMidi !== null && tauBest > minTau * 2) {
+        const candFreq = sampleRate / tauBest;
+        const candMidi = freqToMidi(candFreq, a4Frequency);
+        if (prevMidi - candMidi >= 8) {
+          const halfTau = findYinDipAround(yinBuffer, tauBest / 2, maxTau + 1, 0.28);
+          if (halfTau >= minTau) {
+            tauBest = halfTau;
+          } else {
+            const thirdTau = findYinDipAround(yinBuffer, tauBest / 3, maxTau + 1, 0.28);
+            if (thirdTau >= minTau) tauBest = thirdTau;
+          }
+        }
       }
 
       let betterTau = tauBest;
-      if (tauBest > 0 && tauBest < halfSize - 1) {
+      if (tauBest > 1 && tauBest <= maxTau) {
         const s0 = yinBuffer[tauBest - 1];
         const s1 = yinBuffer[tauBest];
         const s2 = yinBuffer[tauBest + 1];
-        const adjustment = (s2 - s0) / (2 * (2 * s1 - s2 - s0));
-        if (Math.abs(adjustment) < 1) {
-          betterTau = tauBest + adjustment;
+        const denom = 2 * (2 * s1 - s2 - s0);
+        if (denom !== 0) {
+          const adjustment = (s2 - s0) / denom;
+          if (Math.abs(adjustment) < 1) {
+            betterTau = tauBest + adjustment;
+          }
         }
       }
 
       const frequency = sampleRate / betterTau;
-      if (frequency >= 55 && frequency <= 1250) {
+      if (frequency >= minFreq && frequency <= maxFreq) {
         return frequency;
       }
       return -1;
@@ -1680,11 +1732,23 @@
        ========================================================================== */
     let audioCtx = null;
     let micStream = null;
+    let highpassFilter = null;
     let analyserNode = null;
     let audioDataBuffer = null;
     let isRunning = false;
     let isFrozen = false;
     let noiseGateThreshold = 0.02;
+    let ktvModeEnabled = true;
+    let vocalFloorHz = 92;
+    let lastLiveMidi = null;
+    let lastLiveMidiTime = 0;
+    const recentLiveMidis = [];
+
+    function updateHighpassFilter() {
+      if (!highpassFilter || !audioCtx) return;
+      const cutoff = ktvModeEnabled ? Math.max(20, vocalFloorHz * 0.9) : 20;
+      highpassFilter.frequency.setValueAtTime(cutoff, audioCtx.currentTime);
+    }
 
     let activeOscillator = null;
     let activeGainNode = null;
@@ -1749,12 +1813,21 @@
         });
 
         const micSource = audioCtx.createMediaStreamSource(micStream);
+        highpassFilter = audioCtx.createBiquadFilter();
+        highpassFilter.type = 'highpass';
+        highpassFilter.Q.value = 0.707;
+        updateHighpassFilter();
+
         analyserNode = audioCtx.createAnalyser();
         analyserNode.fftSize = 2048;
         analyserNode.smoothingTimeConstant = 0.1;
 
-        micSource.connect(analyserNode);
+        micSource.connect(highpassFilter);
+        highpassFilter.connect(analyserNode);
         audioDataBuffer = new Float32Array(analyserNode.fftSize);
+        lastLiveMidi = null;
+        lastLiveMidiTime = 0;
+        recentLiveMidis.length = 0;
 
         isRunning = true;
         document.getElementById('startBtn').classList.add('btn-danger');
@@ -2191,6 +2264,111 @@
         }
       }
       return best;
+    }
+
+    function cleanPitchFrames(rawFrames, minHz = 92) {
+      if (!Array.isArray(rawFrames) || rawFrames.length === 0) return [];
+      const n = rawFrames.length;
+      const valid = new Uint8Array(n);
+      for (let i = 0; i < n; i++) {
+        const f = rawFrames[i];
+        if (f && f.hasPitch && (f.freq || 0) >= minHz && (f.freq || 0) <= 1150) {
+          valid[i] = 1;
+        }
+      }
+
+      // 1. 过滤孤立伴奏点/杂音点（前后 110ms 内不足 2 个有效帧）
+      for (let i = 0; i < n; i++) {
+        if (!valid[i]) continue;
+        const t = rawFrames[i].t;
+        let neighbors = 0;
+        for (let j = Math.max(0, i - 6); j < Math.min(n, i + 7); j++) {
+          if (j !== i && valid[j] && Math.abs(rawFrames[j].t - t) <= 110) {
+            neighbors++;
+            if (neighbors >= 2) break;
+          }
+        }
+        if (neighbors < 2) valid[i] = 0;
+      }
+
+      // 2. 抑制相对邻域中位数跳变 >= 7 半音的瞬时低八度/次谐波毛刺
+      const stage2 = new Uint8Array(n);
+      const winVals = [];
+      for (let i = 0; i < n; i++) {
+        if (!valid[i]) continue;
+        const t = rawFrames[i].t;
+        const m = rawFrames[i].exactMidi;
+        winVals.length = 0;
+        for (let j = Math.max(0, i - 12); j < Math.min(n, i + 13); j++) {
+          if (j !== i && valid[j] && Math.abs(rawFrames[j].t - t) <= 180) {
+            winVals.push(rawFrames[j].exactMidi);
+          }
+        }
+        if (winVals.length >= 2) {
+          winVals.sort((a, b) => a - b);
+          const med = winVals[winVals.length >> 1];
+          if (Math.abs(m - med) >= 7.0) {
+            continue;
+          }
+        }
+        stage2[i] = 1;
+      }
+
+      // 3. 轻量 3 帧中值平滑（保留真实颤音同时平抑 KTV 混响抖动）
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const f = rawFrames[i];
+        if (!stage2[i]) {
+          out[i] = f && f.hasPitch ? { ...f, hasPitch: false } : f;
+          continue;
+        }
+        const m = f.exactMidi;
+        const trio = [m];
+        if (i > 0 && stage2[i - 1] && (f.t - rawFrames[i - 1].t) <= 80 && Math.abs(rawFrames[i - 1].exactMidi - m) < 4) {
+          trio.push(rawFrames[i - 1].exactMidi);
+        }
+        if (i + 1 < n && stage2[i + 1] && (rawFrames[i + 1].t - f.t) <= 80 && Math.abs(rawFrames[i + 1].exactMidi - m) < 4) {
+          trio.push(rawFrames[i + 1].exactMidi);
+        }
+        if (trio.length === 3) {
+          trio.sort((a, b) => a - b);
+          const sm = trio[1];
+          if (sm !== m) {
+            const nearestMidi = Math.round(sm);
+            const semitone = ((nearestMidi % 12) + 12) % 12;
+            const octave = Math.floor(nearestMidi / 12) - 1;
+            const targetFreq = midiToFreq(nearestMidi, a4Frequency);
+            const freq = midiToFreq(sm, a4Frequency);
+            out[i] = {
+              ...f,
+              exactMidi: sm,
+              nearestMidi,
+              noteName: NOTE_NAMES[semitone] + octave,
+              freq,
+              targetFreq,
+              cents: Math.round((sm - nearestMidi) * 100)
+            };
+            continue;
+          }
+        }
+        out[i] = f;
+      }
+      return out;
+    }
+
+    let studioCleanEnabled = true;
+
+    function getStudioFrames(rec) {
+      if (!rec || !Array.isArray(rec.frames)) return [];
+      if (!studioCleanEnabled) return rec.frames;
+      if (!rec._cleanCache || rec._cleanCache.minHz !== vocalFloorHz || rec._cleanCache.srcLen !== rec.frames.length) {
+        rec._cleanCache = {
+          minHz: vocalFloorHz,
+          srcLen: rec.frames.length,
+          frames: cleanPitchFrames(rec.frames, vocalFloorHz)
+        };
+      }
+      return rec._cleanCache.frames;
     }
 
     function computeStatsForRange(frames, startSec, endSec) {
@@ -2892,6 +3070,9 @@
     const chaptersList = document.getElementById('chaptersList');
     const pbZoomSelect = document.getElementById('pbZoomSelect');
     const autoGapSelect = document.getElementById('autoGapSelect');
+    const studioCleanBtn = document.getElementById('studioCleanBtn');
+    const ktvModeBtn = document.getElementById('ktvModeBtn');
+    const vocalFloorSelect = document.getElementById('vocalFloorSelect');
     const resegmentBtn = document.getElementById('resegmentBtn');
     const splitAtPlayheadBtn = document.getElementById('splitAtPlayheadBtn');
     const mergePrevBtn = document.getElementById('mergePrevBtn');
@@ -2964,6 +3145,28 @@
       splitAtPlayheadBtn.disabled = !Array.isArray(rec.frames) || rec.frames.length === 0;
     }
 
+    function updatePlaybackTitle(rec, scope) {
+      if (!rec) return;
+      const activeFrames = studioCleanEnabled && Array.isArray(rec.frames)
+        ? getStudioFrames(rec)
+        : rec.frames;
+
+      if (scope.segment) {
+        const effStats = Array.isArray(activeFrames)
+          ? computeStatsForRange(activeFrames, scope.startSec, scope.endSec)
+          : (scope.segment.stats || {});
+        const pct = effStats.inTunePercent || 0;
+        const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
+        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}%${suffix} (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+      } else {
+        const effStats = Array.isArray(activeFrames)
+          ? computeStatsForRange(activeFrames, 0, rec.durationSec)
+          : (rec.stats || {});
+        const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
+        pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${effStats.inTunePercent || 0}%${suffix})`;
+      }
+    }
+
     function selectSongSegment(segId, autoSeek = true) {
       if (!currentPlaybackRecord) return;
       activeSegmentId = segId;
@@ -2979,13 +3182,7 @@
         playbackAudio.currentTime = scope.startSec;
       }
 
-      if (scope.segment) {
-        const pct = (scope.segment.stats && scope.segment.stats.inTunePercent) || 0;
-        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}% (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
-      } else {
-        pbRecordTitle.textContent = `录音 • ${currentPlaybackRecord.timeStr} (达标率: ${currentPlaybackRecord.stats.inTunePercent}%)`;
-      }
-
+      updatePlaybackTitle(currentPlaybackRecord, scope);
       renderSongChaptersBar();
       drawStudioPlayback();
     }
@@ -3094,6 +3291,36 @@
       await persistSegmentsUpdate(rec);
     }
 
+    if (studioCleanBtn) {
+      studioCleanBtn.addEventListener('click', () => {
+        studioCleanEnabled = !studioCleanEnabled;
+        studioCleanBtn.classList.toggle('btn-active', studioCleanEnabled);
+        studioCleanBtn.textContent = studioCleanEnabled ? '🎛️ 抗八度净化: 开' : '🎛️ 抗八度净化: 关';
+        if (currentPlaybackRecord) {
+          selectSongSegment(activeSegmentId, false);
+        }
+      });
+    }
+
+    if (ktvModeBtn) {
+      ktvModeBtn.addEventListener('click', () => {
+        ktvModeEnabled = !ktvModeEnabled;
+        ktvModeBtn.classList.toggle('btn-active', ktvModeEnabled);
+        document.getElementById('ktvModeText').textContent = ktvModeEnabled ? 'KTV抗八度: 开' : 'KTV抗八度: 关';
+        updateHighpassFilter();
+      });
+    }
+
+    if (vocalFloorSelect) {
+      vocalFloorSelect.addEventListener('change', (e) => {
+        vocalFloorHz = parseFloat(e.target.value) || 92;
+        updateHighpassFilter();
+        if (currentPlaybackRecord && currentTab === 'studio') {
+          selectSongSegment(activeSegmentId, false);
+        }
+      });
+    }
+
     resegmentBtn.addEventListener('click', resplitCurrentRecord);
     splitAtPlayheadBtn.addEventListener('click', splitSegmentAtPlayhead);
     mergePrevBtn.addEventListener('click', mergeActiveSegmentWithPrev);
@@ -3140,12 +3367,7 @@
       playbackSlider.value = scope.startSec;
       playbackTimeBadge.textContent = `00:00 / ${formatTimeSec(scope.durationSec)}`;
 
-      if (scope.segment) {
-        const pct = (scope.segment.stats && scope.segment.stats.inTunePercent) || 0;
-        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}% (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
-      } else {
-        pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${rec.stats.inTunePercent}%)`;
-      }
+      updatePlaybackTitle(rec, scope);
 
       pbDownloadBtn.onclick = () => downloadAudio(rec.id);
 
@@ -3161,15 +3383,19 @@
               activeSegmentId = rec.segments[0].id;
               selectSongSegment(activeSegmentId, true);
             } else {
+              updatePlaybackTitle(rec, getActiveScope(rec));
               renderSongChaptersBar();
               drawStudioPlayback();
             }
             renderSidebarList();
             saveRecordToDB(rec);
             if (useServerStorage) saveSegmentsToServer(rec.id, rec.segments);
-          } else if (currentTab === 'studio') {
-            renderSongChaptersBar();
-            drawStudioPlayback();
+          } else {
+            updatePlaybackTitle(rec, getActiveScope(rec));
+            if (currentTab === 'studio') {
+              renderSongChaptersBar();
+              drawStudioPlayback();
+            }
           }
         });
       }
@@ -3470,6 +3696,7 @@
       let inSegment = false;
       let lastX = 0;
       let lastY = 0;
+      let lastMidi = 0;
 
       for (let i = 0; i < pitchHistory.length; i++) {
         const pt = pitchHistory[i];
@@ -3486,7 +3713,7 @@
           else if (absCents <= 15) strokeColor = '#38bdf8';
           else if (absCents <= 28) strokeColor = '#f59e0b';
 
-          if (!inSegment) {
+          if (!inSegment || Math.abs(pt.exactMidi - lastMidi) >= 7) {
             inSegment = true;
           } else {
             rCtx.beginPath();
@@ -3504,6 +3731,7 @@
 
           lastX = x;
           lastY = y;
+          lastMidi = pt.exactMidi;
         } else {
           inSegment = false;
         }
@@ -3599,7 +3827,7 @@
         return;
       }
 
-      const frames = rec.frames;
+      const frames = getStudioFrames(rec);
       const padLeft = 36;
       const padRight = 24;
       const usableW = Math.max(100, w - padLeft - padRight);
@@ -3687,6 +3915,7 @@
       let lastX = 0;
       let lastY = 0;
       let lastT = 0;
+      let lastMidi = 0;
 
       for (let i = lo; i < hi; i += step) {
         const frame = frames[i];
@@ -3702,7 +3931,7 @@
           else if (absCents <= 15) strokeColor = '#38bdf8';
           else if (absCents <= 28) strokeColor = '#f59e0b';
 
-          if (!inSegment || (frame.t - lastT > 350 * step)) {
+          if (!inSegment || (frame.t - lastT > 350 * step) || Math.abs(frame.exactMidi - lastMidi) >= 7) {
             inSegment = true;
           } else {
             pbRCtx.beginPath();
@@ -3723,6 +3952,7 @@
           lastX = x;
           lastY = y;
           lastT = frame.t;
+          lastMidi = frame.exactMidi;
         } else {
           inSegment = false;
         }
@@ -3799,9 +4029,25 @@
         rms = calculateRMS(audioDataBuffer);
 
         if (rms >= noiseGateThreshold) {
-          const detectedHz = yinPitch(audioDataBuffer, audioCtx.sampleRate, 0.12);
+          const minHz = ktvModeEnabled ? vocalFloorHz : 55;
+          const prevValidMidi = (now - lastLiveMidiTime < 180) ? lastLiveMidi : null;
+          let detectedHz = yinPitch(audioDataBuffer, audioCtx.sampleRate, 0.12, minHz, 1250, prevValidMidi, ktvModeEnabled);
           if (detectedHz > 0) {
-            currentDetails = getNoteDetails(detectedHz, a4Frequency);
+            let rawDetails = getNoteDetails(detectedHz, a4Frequency);
+            if (ktvModeEnabled && rawDetails) {
+              // 3 帧中值平滑（相邻帧在 4 半音内）
+              recentLiveMidis.push({ t: now, m: rawDetails.exactMidi });
+              if (recentLiveMidis.length > 3) recentLiveMidis.shift();
+              const near = recentLiveMidis.filter(x => (now - x.t) <= 120 && Math.abs(x.m - rawDetails.exactMidi) < 4).map(x => x.m);
+              if (near.length === 3) {
+                near.sort((a, b) => a - b);
+                detectedHz = midiToFreq(near[1], a4Frequency);
+                rawDetails = getNoteDetails(detectedHz, a4Frequency);
+              }
+              lastLiveMidi = rawDetails.exactMidi;
+              lastLiveMidiTime = now;
+            }
+            currentDetails = rawDetails;
           }
         }
       }
