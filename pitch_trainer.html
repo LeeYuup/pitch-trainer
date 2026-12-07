@@ -1530,6 +1530,10 @@
           <span>🎛️</span> <span id="ktvModeText">KTV抗八度: 开</span>
         </button>
 
+        <button class="btn btn-active" id="liveColorModeBtn" title="切换 PitchReader 风格纯净单色曲线 / 音准偏差色阶与评分">
+          🎨 曲线: 纯净单色
+        </button>
+
         <button class="btn" id="clearBtn" title="清空当前实时波形">
           <span>🗑️</span> 清屏
         </button>
@@ -1582,6 +1586,8 @@
               <div class="vu-gate-marker" id="vuGateMarker" style="left: 20%;"></div>
             </div>
           </div>
+
+          <div id="livePeakBadge" style="font-size:0.72rem; color:var(--text-muted); font-variant-numeric:tabular-nums;">🏔️ 最高: --</div>
 
           <button class="btn" id="playTargetBtn" style="font-size:0.75rem; padding: 4px 10px;" title="发声当前唱出的目标标准音">
             <span>🔊</span> 听当前目标音
@@ -1704,7 +1710,9 @@
                   <option value="12">12s</option>
                 </select>
               </div>
-              <button class="btn btn-active chapter-tool-btn" id="studioCleanBtn" title="过滤现有录音中的低频伴奏串音、八度毛刺并重算有效达标率">🎛️ 抗八度净化: 开</button>
+              <button class="btn btn-active chapter-tool-btn" id="studioCleanBtn" title="过滤现有录音中的低频伴奏串音、八度毛刺并重算有效音域与最高音">🎛️ 抗八度净化: 开</button>
+              <button class="btn btn-active chapter-tool-btn" id="studioColorModeBtn" title="切换 PitchReader 风格纯净单色视图 / 音准偏差色阶与评分">🎨 纯净单色</button>
+              <button class="btn chapter-tool-btn" id="pbPeakBtn" title="点击跳转到当前范围内唱到的最高音处试听是否稳准" disabled>🏔️ 最高音: --</button>
               <button class="btn chapter-tool-btn" id="resegmentBtn" title="按所选静音间隔重新识别歌曲分段">✨ 自动切分</button>
               <button class="btn chapter-tool-btn" id="splitAtPlayheadBtn" title="在当前播放指针处拆分为两首歌">✂️ 此处拆分</button>
               <button class="btn chapter-tool-btn" id="mergePrevBtn" title="将当前选中的歌曲与上一首合并">🔗 合并</button>
@@ -2081,13 +2089,16 @@
       const needlePosPercent = ((clampedCents + 50) / 100) * 100;
       meterNeedle.style.left = `${needlePosPercent}%`;
 
-      let color = 'var(--danger)';
-      if (absCents <= 5) {
-        color = 'var(--perfect)';
-      } else if (absCents <= 15) {
-        color = 'var(--good)';
-      } else if (absCents <= 28) {
-        color = 'var(--warning)';
+      let color = '#38bdf8';
+      if (pitchColorMode === 'accuracy') {
+        color = 'var(--danger)';
+        if (absCents <= 5) {
+          color = 'var(--perfect)';
+        } else if (absCents <= 15) {
+          color = 'var(--good)';
+        } else if (absCents <= 28) {
+          color = 'var(--warning)';
+        }
       }
 
       const sign = cents > 0 ? '+' : '';
@@ -2095,8 +2106,9 @@
       centsBadge.style.color = color;
       centsBadge.style.borderColor = color;
 
+      mainNoteEl.textContent = details.noteName;
       mainNoteEl.style.color = color;
-      mainNoteEl.style.textShadow = absCents <= 5 ? `0 0 25px ${color}` : 'none';
+      mainNoteEl.style.textShadow = (pitchColorMode === 'accuracy' && absCents <= 5) ? `0 0 25px ${color}` : 'none';
 
       meterNeedle.style.background = color;
       meterNeedle.style.boxShadow = `0 0 10px ${color}`;
@@ -2584,9 +2596,30 @@
       return rec._cleanCache.frames;
     }
 
+    let pitchColorMode = 'uniform'; // 'uniform' (PitchReader 纯净单色只记录) | 'accuracy' (音准色阶与达标评分)
+    let livePeak = null; // { midi, noteName, cents }
+
+    function getPitchColor(cents) {
+      if (pitchColorMode === 'uniform') return '#38bdf8';
+      const absCents = Math.abs(cents || 0);
+      if (absCents <= 5) return '#10b981';
+      if (absCents <= 15) return '#38bdf8';
+      if (absCents <= 28) return '#f59e0b';
+      return '#ef4444';
+    }
+
+    function formatCentsTag(cents) {
+      const c = Math.round(cents || 0);
+      const sign = c > 0 ? '+' : '';
+      return `${sign}${c}c`;
+    }
+
     function computeStatsForRange(frames, startSec, endSec) {
       if (!Array.isArray(frames) || frames.length === 0) {
-        return { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' };
+        return {
+          validCount: 0, avgCents: 0, inTunePercent: 0, range: '--',
+          peakNote: '--', peakMidi: null, peakFreq: 0, peakCents: 0, peakTimeSec: null
+        };
       }
       const lo = lowerBoundTime(frames, startSec * 1000);
       const hi = upperBoundTime(frames, endSec * 1000);
@@ -2598,6 +2631,14 @@
       let minNoteName = '--';
       let maxNoteName = '--';
 
+      let stableMinMidi = 999;
+      let stableMaxMidi = -1;
+      let stableMinNote = '--';
+      let stableMaxNote = '--';
+      let bestPeakIdx = -1;
+      let fallbackPeakIdx = -1;
+      let fallbackPeakMidi = -1;
+
       for (let i = lo; i < hi; i++) {
         const f = frames[i];
         if (!f || !f.hasPitch) continue;
@@ -2605,6 +2646,8 @@
         const absCents = Math.abs(f.cents || 0);
         sumCents += absCents;
         if (absCents <= 15) inTuneCount++;
+
+        const m = typeof f.exactMidi === 'number' ? f.exactMidi : f.nearestMidi;
         if (typeof f.nearestMidi === 'number') {
           if (f.nearestMidi < minMidi) {
             minMidi = f.nearestMidi;
@@ -2615,16 +2658,76 @@
             maxNoteName = f.noteName || '--';
           }
         }
+        if (typeof m === 'number' && m > fallbackPeakMidi) {
+          fallbackPeakMidi = m;
+          fallbackPeakIdx = i;
+        }
+
+        // 检查 ±120ms 邻域内是否有 >= 2 个相邻发声帧音差 < 2.5 半音（过滤单帧脉冲毛刺，定位真实稳态最高音）
+        let stableNeighbors = 0;
+        for (let j = Math.max(lo, i - 6); j < Math.min(hi, i + 7); j++) {
+          if (j === i) continue;
+          const nf = frames[j];
+          if (!nf || !nf.hasPitch) continue;
+          const nm = typeof nf.exactMidi === 'number' ? nf.exactMidi : nf.nearestMidi;
+          if (Math.abs(nf.t - f.t) <= 120 && typeof m === 'number' && typeof nm === 'number' && Math.abs(nm - m) < 2.5) {
+            stableNeighbors++;
+            if (stableNeighbors >= 2) break;
+          }
+        }
+        if (stableNeighbors >= 2 && typeof m === 'number') {
+          if (f.nearestMidi < stableMinMidi) {
+            stableMinMidi = f.nearestMidi;
+            stableMinNote = f.noteName || '--';
+          }
+          if (m > stableMaxMidi) {
+            stableMaxMidi = m;
+            stableMaxNote = f.noteName || '--';
+            bestPeakIdx = i;
+          }
+        }
       }
 
       if (validCount === 0) {
-        return { validCount: 0, avgCents: 0, inTunePercent: 0, range: '--' };
+        return {
+          validCount: 0, avgCents: 0, inTunePercent: 0, range: '--',
+          peakNote: '--', peakMidi: null, peakFreq: 0, peakCents: 0, peakTimeSec: null
+        };
       }
+
+      const usePeakIdx = bestPeakIdx >= 0 ? bestPeakIdx : fallbackPeakIdx;
+      const pf = usePeakIdx >= 0 ? frames[usePeakIdx] : null;
+      let peakCents = pf ? (pf.cents || 0) : 0;
+      if (pf) {
+        const pm = typeof pf.exactMidi === 'number' ? pf.exactMidi : pf.nearestMidi;
+        const nearCents = [];
+        for (let j = Math.max(lo, usePeakIdx - 5); j < Math.min(hi, usePeakIdx + 6); j++) {
+          const nf = frames[j];
+          if (!nf || !nf.hasPitch) continue;
+          const nm = typeof nf.exactMidi === 'number' ? nf.exactMidi : nf.nearestMidi;
+          if (Math.abs(nf.t - pf.t) <= 110 && Math.abs(nm - pm) < 1.5) {
+            nearCents.push(nf.cents || 0);
+          }
+        }
+        if (nearCents.length > 0) {
+          nearCents.sort((a, b) => a - b);
+          peakCents = nearCents[nearCents.length >> 1];
+        }
+      }
+
+      const outMin = bestPeakIdx >= 0 && stableMinNote !== '--' ? stableMinNote : minNoteName;
+      const outMax = bestPeakIdx >= 0 && stableMaxNote !== '--' ? stableMaxNote : maxNoteName;
+
       return {
         validCount,
         avgCents: (sumCents / validCount).toFixed(1),
         inTunePercent: Math.round((inTuneCount / validCount) * 100),
-        range: `${minNoteName} ~ ${maxNoteName}`
+        range: `${outMin} ~ ${outMax}`,
+        peakNote: pf ? (pf.noteName || '--') : '--',
+        peakMidi: pf ? (typeof pf.exactMidi === 'number' ? pf.exactMidi : pf.nearestMidi) : null,
+        peakFreq: pf ? (pf.freq || 0) : 0,
+        peakCents,
+        peakTimeSec: pf ? Number((pf.t / 1000).toFixed(2)) : null
       };
     }
 
@@ -2966,8 +3069,11 @@
       selectRecordForPlayback(recordItem);
 
       // 弹出显眼的 Toast 通知
+      const toastHtml = pitchColorMode === 'accuracy'
+        ? `录音已保存！时长 <strong>${formatTimeSec(durationSec)}</strong>，达标率 <strong>${inTunePercent}%</strong>`
+        : `录音已保存！时长 <strong>${formatTimeSec(durationSec)}</strong>，音域 <strong>${stats.range}</strong>`;
       showToast(
-        `录音已保存！时长 <strong>${formatTimeSec(durationSec)}</strong>，达标率 <strong>${inTunePercent}%</strong>`,
+        toastHtml,
         () => {
           switchTab('studio');
         }
@@ -3005,10 +3111,13 @@
         card.className = `record-card ${isCurrent ? 'active' : ''}`;
         card.id = `card_${rec.id}`;
 
-        const stats = rec.stats || {};
+        const stats = (studioCleanEnabled && rec._cleanStats) ? rec._cleanStats : (rec.stats || {});
         const inTunePct = Number(stats.inTunePercent || 0);
         const avgCents = stats.avgCents ?? 0;
         const rangeText = stats.range || '--';
+        const peakNoteText = stats.peakNote && stats.peakNote !== '--'
+          ? `${stats.peakNote} (${formatCentsTag(stats.peakCents)})`
+          : '--';
         const isGood = inTunePct >= 70;
 
         const top = document.createElement('div');
@@ -3024,19 +3133,32 @@
         const statsRow = document.createElement('div');
         statsRow.className = 'card-stats';
 
-        const pill1 = document.createElement('div');
-        pill1.className = `stat-pill ${isGood ? 'success' : ''}`;
-        pill1.append('🎯 达标率: ');
-        const s1 = document.createElement('strong');
-        s1.textContent = `${inTunePct}%`;
-        pill1.appendChild(s1);
+        if (pitchColorMode === 'accuracy') {
+          const pill1 = document.createElement('div');
+          pill1.className = `stat-pill ${isGood ? 'success' : ''}`;
+          pill1.append('🎯 达标率: ');
+          const s1 = document.createElement('strong');
+          s1.textContent = `${inTunePct}%`;
+          pill1.appendChild(s1);
 
-        const pill2 = document.createElement('div');
-        pill2.className = 'stat-pill';
-        pill2.append('📐 偏差: ');
-        const s2 = document.createElement('strong');
-        s2.textContent = `±${avgCents} cents`;
-        pill2.appendChild(s2);
+          const pill2 = document.createElement('div');
+          pill2.className = 'stat-pill';
+          pill2.append('📐 偏差: ');
+          const s2 = document.createElement('strong');
+          s2.textContent = `±${avgCents} cents`;
+          pill2.appendChild(s2);
+          statsRow.append(pill1, pill2);
+        } else if (peakNoteText !== '--') {
+          const pillPeak = document.createElement('div');
+          pillPeak.className = 'stat-pill';
+          pillPeak.style.borderColor = 'rgba(251, 191, 36, 0.35)';
+          pillPeak.style.color = '#fde68a';
+          pillPeak.append('🏔️ 最高音: ');
+          const sp = document.createElement('strong');
+          sp.textContent = peakNoteText;
+          pillPeak.appendChild(sp);
+          statsRow.appendChild(pillPeak);
+        }
 
         const pill3 = document.createElement('div');
         pill3.className = 'stat-pill';
@@ -3045,7 +3167,7 @@
         s3.textContent = String(rangeText);
         pill3.appendChild(s3);
 
-        statsRow.append(pill1, pill2, pill3);
+        statsRow.append(pill3);
         if (Array.isArray(rec.segments) && rec.segments.length > 1) {
           const pillSeg = document.createElement('div');
           pillSeg.className = 'stat-pill';
@@ -3284,7 +3406,12 @@
     const pbZoomSelect = document.getElementById('pbZoomSelect');
     const autoGapSelect = document.getElementById('autoGapSelect');
     const studioCleanBtn = document.getElementById('studioCleanBtn');
+    const studioColorModeBtn = document.getElementById('studioColorModeBtn');
+    const liveColorModeBtn = document.getElementById('liveColorModeBtn');
+    const pbPeakBtn = document.getElementById('pbPeakBtn');
+    const livePeakBadge = document.getElementById('livePeakBadge');
     const ktvModeBtn = document.getElementById('ktvModeBtn');
+    let currentScopeStats = null;
     const vocalFloorSelect = document.getElementById('vocalFloorSelect');
     const resegmentBtn = document.getElementById('resegmentBtn');
     const splitAtPlayheadBtn = document.getElementById('splitAtPlayheadBtn');
@@ -3334,15 +3461,25 @@
         const pill = document.createElement('button');
         pill.className = `chapter-pill ${activeSegmentId === seg.id ? 'active' : ''}`;
         const segDur = Math.max(0, (seg.endSec || 0) - (seg.startSec || 0));
-        const pct = Number((seg.stats && seg.stats.inTunePercent) || 0);
+        const segStats = (studioCleanEnabled && seg._cleanStats) ? seg._cleanStats : (seg.stats || {});
+        const pct = Number(segStats.inTunePercent || 0);
 
         const label = document.createElement('span');
         label.textContent = `🎵 ${seg.title} (${formatTimeSec(seg.startSec)}-${formatTimeSec(seg.endSec)} · ${formatTimeSec(segDur)})`;
-        const pctBadge = document.createElement('span');
-        pctBadge.className = `ch-pct ${pct >= 70 ? 'good' : ''}`;
-        pctBadge.textContent = `${pct}%`;
+        pill.append(label);
 
-        pill.append(label, pctBadge);
+        if (pitchColorMode === 'accuracy') {
+          const pctBadge = document.createElement('span');
+          pctBadge.className = `ch-pct ${pct >= 70 ? 'good' : ''}`;
+          pctBadge.textContent = `${pct}%`;
+          pill.append(pctBadge);
+        } else if (segStats.peakNote && segStats.peakNote !== '--') {
+          const peakBadge = document.createElement('span');
+          peakBadge.className = 'ch-pct';
+          peakBadge.style.color = Math.abs(segStats.peakCents || 0) <= 20 ? '#fde68a' : '#fda4af';
+          peakBadge.textContent = `🏔️${segStats.peakNote}`;
+          pill.append(peakBadge);
+        }
         pill.addEventListener('click', () => selectSongSegment(seg.id));
         pill.addEventListener('dblclick', (e) => {
           e.stopPropagation();
@@ -3358,25 +3495,55 @@
       splitAtPlayheadBtn.disabled = !Array.isArray(rec.frames) || rec.frames.length === 0;
     }
 
+    function updatePeakButton(stats) {
+      if (!pbPeakBtn) return;
+      if (stats && stats.peakNote && stats.peakNote !== '--' && stats.peakTimeSec !== null) {
+        const absC = Math.abs(stats.peakCents || 0);
+        const tag = absC <= 20 ? '稳' : (stats.peakCents > 0 ? '偏高' : '偏低');
+        pbPeakBtn.disabled = false;
+        pbPeakBtn.textContent = `🏔️ 最高: ${stats.peakNote} (${formatCentsTag(stats.peakCents)} · ${tag})`;
+        pbPeakBtn.style.borderColor = absC <= 20 ? 'rgba(251, 191, 36, 0.45)' : 'rgba(244, 63, 94, 0.45)';
+        pbPeakBtn.style.color = absC <= 20 ? '#fde68a' : '#fda4af';
+      } else {
+        pbPeakBtn.disabled = true;
+        pbPeakBtn.textContent = '🏔️ 最高音: --';
+        pbPeakBtn.style.borderColor = '';
+        pbPeakBtn.style.color = '';
+      }
+    }
+
     function updatePlaybackTitle(rec, scope) {
-      if (!rec) return;
+      if (!rec) {
+        currentScopeStats = null;
+        updatePeakButton(null);
+        return;
+      }
       const activeFrames = studioCleanEnabled && Array.isArray(rec.frames)
         ? getStudioFrames(rec)
         : rec.frames;
 
+      const effStats = Array.isArray(activeFrames)
+        ? computeStatsForRange(activeFrames, scope.startSec, scope.endSec)
+        : (scope.segment ? (scope.segment.stats || {}) : (rec.stats || {}));
+
+      currentScopeStats = effStats;
+      updatePeakButton(effStats);
+
+      const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
       if (scope.segment) {
-        const effStats = Array.isArray(activeFrames)
-          ? computeStatsForRange(activeFrames, scope.startSec, scope.endSec)
-          : (scope.segment.stats || {});
-        const pct = effStats.inTunePercent || 0;
-        const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
-        pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${pct}%${suffix} (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+        if (pitchColorMode === 'accuracy') {
+          pbRecordTitle.textContent = `${scope.segment.title} • 达标率 ${effStats.inTunePercent || 0}%${suffix} (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+        } else {
+          const rangeStr = effStats.range && effStats.range !== '--' ? ` · 音域 ${effStats.range}` : '';
+          pbRecordTitle.textContent = `${scope.segment.title}${rangeStr}${suffix} (${formatTimeSec(scope.startSec)}~${formatTimeSec(scope.endSec)})`;
+        }
       } else {
-        const effStats = Array.isArray(activeFrames)
-          ? computeStatsForRange(activeFrames, 0, rec.durationSec)
-          : (rec.stats || {});
-        const suffix = (studioCleanEnabled && Array.isArray(activeFrames)) ? ' (KTV净化)' : '';
-        pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${effStats.inTunePercent || 0}%${suffix})`;
+        if (pitchColorMode === 'accuracy') {
+          pbRecordTitle.textContent = `录音 • ${rec.timeStr} (达标率: ${effStats.inTunePercent || 0}%${suffix})`;
+        } else {
+          const rangeStr = effStats.range && effStats.range !== '--' ? ` • 音域 ${effStats.range}` : '';
+          pbRecordTitle.textContent = `录音 • ${rec.timeStr}${rangeStr}${suffix}`;
+        }
       }
       pbRecordTitle.title = pbRecordTitle.textContent;
     }
@@ -3506,11 +3673,53 @@
       await persistSegmentsUpdate(rec);
     }
 
+    function togglePitchColorMode() {
+      pitchColorMode = pitchColorMode === 'uniform' ? 'accuracy' : 'uniform';
+      const isUniform = pitchColorMode === 'uniform';
+      if (studioColorModeBtn) {
+        studioColorModeBtn.classList.toggle('btn-active', isUniform);
+        studioColorModeBtn.textContent = isUniform ? '🎨 纯净单色' : '🎨 音准色阶';
+      }
+      if (liveColorModeBtn) {
+        liveColorModeBtn.classList.toggle('btn-active', isUniform);
+        liveColorModeBtn.textContent = isUniform ? '🎨 曲线: 纯净单色' : '🎨 曲线: 音准评分';
+      }
+      renderSidebarList();
+      renderSongChaptersBar();
+      if (currentPlaybackRecord) {
+        updatePlaybackTitle(currentPlaybackRecord, getActiveScope(currentPlaybackRecord));
+        drawStudioPlayback();
+      }
+    }
+
+    if (studioColorModeBtn) {
+      studioColorModeBtn.addEventListener('click', togglePitchColorMode);
+    }
+    if (liveColorModeBtn) {
+      liveColorModeBtn.addEventListener('click', togglePitchColorMode);
+    }
+    if (pbPeakBtn) {
+      pbPeakBtn.addEventListener('click', () => {
+        if (!currentPlaybackRecord || !currentScopeStats || currentScopeStats.peakTimeSec === null) return;
+        const scope = getActiveScope(currentPlaybackRecord);
+        const jumpSec = Math.max(scope.startSec, Math.min(scope.endSec - 0.5, currentScopeStats.peakTimeSec - 1.5));
+        playbackAudio.currentTime = jumpSec;
+        pbManualScrollOffset = 0;
+        if (typeof currentScopeStats.peakMidi === 'number') {
+          pbViewOffsetY = Math.round(currentScopeStats.peakMidi) - 60;
+        }
+        syncPlaybackButtonState();
+        drawStudioPlayback();
+        document.getElementById('statusInfo').textContent = `🏔️ 已定位至最高音 ${currentScopeStats.peakNote} (${formatCentsTag(currentScopeStats.peakCents)} @ ${formatTimeSec(currentScopeStats.peakTimeSec)})`;
+      });
+    }
+
     if (studioCleanBtn) {
       studioCleanBtn.addEventListener('click', () => {
         studioCleanEnabled = !studioCleanEnabled;
         studioCleanBtn.classList.toggle('btn-active', studioCleanEnabled);
         studioCleanBtn.textContent = studioCleanEnabled ? '🎛️ 抗八度净化: 开' : '🎛️ 抗八度净化: 关';
+        renderSidebarList();
         if (currentPlaybackRecord) {
           selectSongSegment(activeSegmentId, false);
         }
@@ -3619,9 +3828,19 @@
       if (!Array.isArray(rec.frames)) {
         ensureRecordFrames(rec).then(async () => {
           if (!currentPlaybackRecord || currentPlaybackRecord.id !== rec.id) return;
+          const cleanFrames = getStudioFrames(rec);
+          rec._cleanStats = computeStatsForRange(cleanFrames, 0, rec.durationSec);
+          if (Array.isArray(rec.segments)) {
+            rec.segments.forEach(seg => {
+              seg._cleanStats = computeStatsForRange(cleanFrames, seg.startSec, seg.endSec);
+            });
+          }
           if (!Array.isArray(rec.segments) || rec.segments.length === 0) {
             const minGap = parseFloat(autoGapSelect.value || '5');
             rec.segments = autoSegmentRecording(rec.frames, rec.durationSec, minGap);
+            rec.segments.forEach(seg => {
+              seg._cleanStats = computeStatsForRange(cleanFrames, seg.startSec, seg.endSec);
+            });
             if (rec.segments.length > 1 || rec.durationSec > 180) {
               activeSegmentId = rec.segments[0].id;
               selectSongSegment(activeSegmentId, true);
@@ -3634,6 +3853,7 @@
             saveRecordToDB(rec);
             if (useServerStorage) saveSegmentsToServer(rec.id, rec.segments);
           } else {
+            renderSidebarList();
             updatePlaybackTitle(rec, getActiveScope(rec));
             if (currentTab === 'studio') {
               renderSongChaptersBar();
@@ -3641,6 +3861,17 @@
             }
           }
         });
+      } else {
+        const cleanFrames = getStudioFrames(rec);
+        rec._cleanStats = computeStatsForRange(cleanFrames, 0, rec.durationSec);
+        if (Array.isArray(rec.segments)) {
+          rec.segments.forEach(seg => {
+            seg._cleanStats = computeStatsForRange(cleanFrames, seg.startSec, seg.endSec);
+          });
+        }
+        renderSidebarList();
+        renderSongChaptersBar();
+        updatePlaybackTitle(rec, getActiveScope(rec));
       }
     }
 
@@ -3921,6 +4152,45 @@
       ctx.stroke();
     }
 
+    function drawPeakGuide(ctx, padL, w, h, offsetY, peakMidi, peakNote, peakCents, peakX = null) {
+      if (typeof peakMidi !== 'number' || !peakNote || peakNote === '--') return;
+      const py = midiToY(peakMidi, h, offsetY);
+      if (py < 24 || py > h - 10) return;
+      const absPeakC = Math.abs(peakCents || 0);
+      const peakColor = absPeakC <= 20 ? '#fbbf24' : '#fb7185';
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = absPeakC <= 20 ? 'rgba(251, 191, 36, 0.38)' : 'rgba(251, 113, 133, 0.38)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(padL, py);
+      ctx.lineTo(w - 8, py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const peakText = `🏔️ 最高 ${peakNote} (${formatCentsTag(peakCents)})`;
+      ctx.font = 'bold 11px sans-serif';
+      const tw = ctx.measureText(peakText).width + 12;
+      const bx = Math.max(padL + 4, w - tw - 10);
+      const by = Math.max(26, py - 20);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(bx, by, tw, 17);
+      ctx.fillStyle = peakColor;
+      ctx.textAlign = 'left';
+      ctx.fillText(peakText, bx + 6, by + 12);
+
+      if (typeof peakX === 'number') {
+        ctx.beginPath();
+        ctx.arc(peakX, py, 6, 0, Math.PI * 2);
+        ctx.strokeStyle = peakColor;
+        ctx.lineWidth = 2;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // 绘制实时波形
     function drawLiveRoll(w, h, now) {
       rCtx.clearRect(0, 0, w, h);
@@ -3972,11 +4242,7 @@
 
         if (pt.hasPitch) {
           const y = midiToY(pt.exactMidi, h, viewOffsetY);
-          const absCents = Math.abs(pt.cents);
-          let strokeColor = '#ef4444';
-          if (absCents <= 5) strokeColor = '#10b981';
-          else if (absCents <= 15) strokeColor = '#38bdf8';
-          else if (absCents <= 28) strokeColor = '#f59e0b';
+          const strokeColor = getPitchColor(pt.cents);
 
           if (!inSegment || Math.abs(pt.exactMidi - lastMidi) >= 7) {
             inSegment = true;
@@ -4000,6 +4266,11 @@
         } else {
           inSegment = false;
         }
+      }
+
+      // 实时最高音虚线标尺
+      if (livePeak) {
+        drawPeakGuide(rCtx, 0, w, h, viewOffsetY, livePeak.midi, livePeak.noteName, livePeak.cents, null);
       }
 
       // 捕获光斑
@@ -4189,12 +4460,7 @@
 
         if (frame.hasPitch) {
           const y = midiToY(frame.exactMidi, h, pbViewOffsetY);
-          const absCents = Math.abs(frame.cents);
-
-          let strokeColor = '#ef4444';
-          if (absCents <= 5) strokeColor = '#10b981';
-          else if (absCents <= 15) strokeColor = '#38bdf8';
-          else if (absCents <= 28) strokeColor = '#f59e0b';
+          const strokeColor = getPitchColor(frame.cents);
 
           if (!inSegment || (frame.t - lastT > 350 * step) || Math.abs(frame.exactMidi - lastMidi) >= 7) {
             inSegment = true;
@@ -4221,6 +4487,14 @@
         } else {
           inSegment = false;
         }
+      }
+
+      // 最高音标记参考线与峰值标注
+      if (currentScopeStats && typeof currentScopeStats.peakMidi === 'number') {
+        const peakX = (currentScopeStats.peakTimeSec !== null && currentScopeStats.peakTimeSec >= viewStart && currentScopeStats.peakTimeSec <= viewEnd)
+          ? padLeft + (currentScopeStats.peakTimeSec - viewStart) * pxPerSec
+          : null;
+        drawPeakGuide(pbRCtx, padLeft, w, h, pbViewOffsetY, currentScopeStats.peakMidi, currentScopeStats.peakNote, currentScopeStats.peakCents, peakX);
       }
 
       // 垂直播放指针光线 (Playhead)
@@ -4251,11 +4525,7 @@
       const closestFrame = findClosestFrame(frames, currentPlayTime * 1000, 220);
 
       if (closestFrame && closestFrame.hasPitch) {
-        const absCents = Math.abs(closestFrame.cents);
-        let color = '#ef4444';
-        if (absCents <= 5) color = '#10b981';
-        else if (absCents <= 15) color = '#38bdf8';
-        else if (absCents <= 28) color = '#f59e0b';
+        const color = getPitchColor(closestFrame.cents);
 
         pbMainNote.textContent = closestFrame.noteName;
         pbMainNote.style.color = color;
@@ -4313,6 +4583,16 @@
               lastLiveMidiTime = now;
             }
             currentDetails = rawDetails;
+            if (!livePeak || rawDetails.exactMidi > livePeak.midi) {
+              // 至少连续 2 帧在相近音域才刷新实时最高音，防止单帧杂音
+              if (recentLiveMidis.length >= 2 || !ktvModeEnabled) {
+                livePeak = { midi: rawDetails.exactMidi, noteName: rawDetails.noteName, cents: rawDetails.cents };
+                if (livePeakBadge) {
+                  livePeakBadge.textContent = `🏔️ 最高: ${livePeak.noteName} (${formatCentsTag(livePeak.cents)})`;
+                  livePeakBadge.style.color = Math.abs(livePeak.cents) <= 20 ? '#fde68a' : '#fda4af';
+                }
+              }
+            }
           }
         }
       }
@@ -4403,6 +4683,11 @@
 
     document.getElementById('clearBtn').addEventListener('click', () => {
       pitchHistory.length = 0;
+      livePeak = null;
+      if (livePeakBadge) {
+        livePeakBadge.textContent = '🏔️ 最高: --';
+        livePeakBadge.style.color = 'var(--text-muted)';
+      }
       resetDashboard();
     });
 
