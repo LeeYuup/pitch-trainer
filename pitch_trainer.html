@@ -2124,9 +2124,15 @@
       }
     }
 
+    const APP_BASE = window.location.pathname.replace(/\/(?:pitch_trainer\.html|index\.html)?$/, '').replace(/\/+$/, '');
+    function apiUrl(path) {
+      const p = path.startsWith('/') ? path : '/' + path;
+      return `${APP_BASE}${p}`;
+    }
+
     async function checkServerStorage() {
       try {
-        const res = await fetch('/api/health', { cache: 'no-store' });
+        const res = await fetch(apiUrl('/api/health'), { cache: 'no-store' });
         if (!res.ok) return false;
         const data = await res.json();
         return data && data.status === 'ok';
@@ -2139,7 +2145,7 @@
       if (!useServerStorage) return false;
       try {
         const audioBase64 = await blobToBase64(record.audioBlob);
-        const res = await fetch('/api/recordings', {
+        const res = await fetch(apiUrl('/api/recordings'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2157,7 +2163,7 @@
         if (!res.ok) return false;
         const info = await res.json();
         if (info && info.audioUrl) {
-          record.audioUrl = info.audioUrl;
+          record.audioUrl = apiUrl(info.audioUrl);
         }
         return true;
       } catch (err) {
@@ -2170,10 +2176,13 @@
 
     async function loadAllRecordsFromServer() {
       try {
-        const res = await fetch('/api/recordings', { cache: 'no-store' });
+        const res = await fetch(apiUrl('/api/recordings'), { cache: 'no-store' });
         if (!res.ok) return [];
         const data = await res.json();
-        return (data && data.recordings) || [];
+        return ((data && data.recordings) || []).map(item => ({
+          ...item,
+          audioUrl: item.audioUrl ? apiUrl(item.audioUrl) : apiUrl(`/api/recordings/${encodeURIComponent(item.id)}/audio`)
+        }));
       } catch (err) {
         console.warn('服务器读取失败:', err);
         return [];
@@ -2189,7 +2198,7 @@
       if (rec._framesPromise) return rec._framesPromise;
       rec._framesPromise = (async () => {
         try {
-          const res = await fetch(`/api/recordings/${encodeURIComponent(rec.id)}`, { cache: 'no-store' });
+          const res = await fetch(apiUrl(`/api/recordings/${encodeURIComponent(rec.id)}`), { cache: 'no-store' });
           if (res.ok) {
             const detail = await res.json();
             rec.frames = Array.isArray(detail.frames) ? detail.frames : [];
@@ -2212,7 +2221,7 @@
     async function saveSegmentsToServer(id, segments) {
       if (!useServerStorage) return false;
       try {
-        const res = await fetch(`/api/recordings/${encodeURIComponent(id)}/segments`, {
+        const res = await fetch(apiUrl(`/api/recordings/${encodeURIComponent(id)}/segments`), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ segments })
@@ -2548,7 +2557,7 @@
     async function deleteRecordFromServer(id) {
       if (!useServerStorage) return;
       try {
-        await fetch(`/api/recordings/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await fetch(apiUrl(`/api/recordings/${encodeURIComponent(id)}`), { method: 'DELETE' });
       } catch (err) {
         console.warn('服务器删除失败:', err);
       }
@@ -2557,7 +2566,7 @@
     async function clearAllRecordsFromServer() {
       if (!useServerStorage) return;
       try {
-        await fetch('/api/recordings', { method: 'DELETE' });
+        await fetch(apiUrl('/api/recordings'), { method: 'DELETE' });
       } catch (err) {
         console.warn('服务器清空失败:', err);
       }
@@ -4342,7 +4351,7 @@
       btn.disabled = true;
       btn.textContent = '⏳ 同步中...';
 
-      const targetBase = window.location.protocol === 'https:' ? window.location.origin : 'http://192.168.0.1:8095';
+      const targetBase = window.location.protocol === 'https:' ? `${window.location.origin}${APP_BASE}` : 'https://192.168.0.1:4443/pitch';
       let okCount = 0;
       try {
         for (const rec of recordingsHistory) {
@@ -4369,7 +4378,7 @@
           });
           if (res.ok) okCount++;
         }
-        alert(`已成功同步 ${okCount} / ${recordingsHistory.length} 条录音到路由器！\n现在可以打开 https://192.168.0.1:8843/pitch_trainer.html 查看。`);
+        alert(`已成功同步 ${okCount} / ${recordingsHistory.length} 条录音到路由器！\n现在可以打开 https://192.168.0.1:4443/pitch/ 查看。`);
       } catch (err) {
         alert('一键直连同步失败（可能是浏览器拦截跨站请求），请改用旁边的【📤 导出】生成单个备份文件，再在新页面【📥 导入】。\n错误: ' + err.message);
       } finally {
