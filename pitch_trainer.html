@@ -4436,7 +4436,7 @@
       btn.disabled = true;
       btn.textContent = '⏳ 同步中...';
 
-      const targetBase = window.location.protocol === 'https:' ? `${window.location.origin}${APP_BASE}` : 'https://192.168.0.1:4443/pitch';
+      const targetBase = window.location.protocol === 'https:' ? `${window.location.origin}${APP_BASE}` : 'https://192.168.0.1:58080/pitch';
       let okCount = 0;
       try {
         for (const rec of recordingsHistory) {
@@ -4463,7 +4463,7 @@
           });
           if (res.ok) okCount++;
         }
-        alert(`已成功同步 ${okCount} / ${recordingsHistory.length} 条录音到路由器！\n现在可以打开 https://192.168.0.1:4443/pitch/ 查看。`);
+        alert(`已成功同步 ${okCount} / ${recordingsHistory.length} 条录音到路由器！\n现在可以打开 https://192.168.0.1:58080/pitch/ 查看。`);
       } catch (err) {
         alert('一键直连同步失败（可能是浏览器拦截跨站请求），请改用旁边的【📤 导出】生成单个备份文件，再在新页面【📥 导入】。\n错误: ' + err.message);
       } finally {
