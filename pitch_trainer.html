@@ -2071,7 +2071,19 @@
     const vuGateMarker = document.getElementById('vuGateMarker');
     const freezeBanner = document.getElementById('freezeBanner');
 
-    let currentTargetMidi = 60; // 默认 C4
+    let currentTargetMidi = 60; // 仅用于「听当前目标音」按钮，不用于空闲高亮
+    let pianoPreviewMidi = null;
+    let pianoPreviewTimer = null;
+
+    function triggerPianoPreview(midi) {
+      pianoPreviewMidi = midi;
+      if (pianoPreviewTimer) clearTimeout(pianoPreviewTimer);
+      pianoPreviewTimer = setTimeout(() => {
+        pianoPreviewMidi = null;
+        if (currentTab === 'studio') drawStudioPlayback();
+      }, 1200);
+      if (currentTab === 'studio') drawStudioPlayback();
+    }
 
     function resetDashboard() {
       mainNoteEl.textContent = '--';
@@ -4309,7 +4321,7 @@
     }
 
     // 绘制实时波形
-    function drawLiveRoll(w, h, now, activeMidi = currentTargetMidi) {
+    function drawLiveRoll(w, h, now, activeMidi = null) {
       rCtx.clearRect(0, 0, w, h);
 
       // 网格
@@ -4447,7 +4459,7 @@
 
       const activeMidi = (closestFrame && closestFrame.hasPitch && typeof closestFrame.nearestMidi === 'number')
         ? closestFrame.nearestMidi
-        : currentTargetMidi;
+        : pianoPreviewMidi;
 
       renderPianoKeys(pbPCtx, h, pbViewOffsetY, activeMidi, getPianoWidth(), 'left');
       renderPianoKeys(pbPRightCtx, h, pbViewOffsetY, activeMidi, getPianoWidth(), 'right');
@@ -4797,7 +4809,7 @@
         const w = rollCanvas.clientWidth;
         if (h && w) {
           const pw = getPianoWidth();
-          const liveActiveMidi = currentDetails ? currentDetails.nearestMidi : currentTargetMidi;
+          const liveActiveMidi = currentDetails ? currentDetails.nearestMidi : pianoPreviewMidi;
           renderPianoKeys(pCtx, h, viewOffsetY, liveActiveMidi, pw, 'left');
           renderPianoKeys(pRightCtx, h, viewOffsetY, liveActiveMidi, pw, 'right');
           drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now, liveActiveMidi);
@@ -4867,6 +4879,7 @@
     document.getElementById('playTargetBtn').addEventListener('click', () => {
       const freq = midiToFreq(currentTargetMidi, a4Frequency);
       const tone = document.getElementById('toneType').value;
+      triggerPianoPreview(currentTargetMidi);
       playTone(freq, tone, 1.2);
     });
 
@@ -4879,6 +4892,7 @@
         const clickedMidi = Math.round(yToMidi(clickY, canvasEl.clientHeight, getOffsetY()));
         if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
           currentTargetMidi = clickedMidi;
+          triggerPianoPreview(clickedMidi);
           const freq = midiToFreq(clickedMidi, a4Frequency);
           const tone = document.getElementById('toneType').value;
           playTone(freq, tone, 1.2);
