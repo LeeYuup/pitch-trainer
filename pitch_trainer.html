@@ -555,14 +555,22 @@
       background: #080b13;
     }
 
-    #pianoCanvas {
-      width: 80px;
+    #pianoCanvas,
+    #pianoRightCanvas {
+      width: 68px;
       height: 100%;
       flex-shrink: 0;
       z-index: 5;
-      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
       cursor: pointer;
       touch-action: none;
+    }
+
+    #pianoCanvas {
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
+    }
+
+    #pianoRightCanvas {
+      box-shadow: -2px 0 10px rgba(0, 0, 0, 0.4);
     }
 
     #rollCanvas {
@@ -575,7 +583,7 @@
     .freeze-banner {
       position: absolute;
       top: 16px;
-      right: 20px;
+      right: 84px;
       background: rgba(239, 68, 68, 0.9);
       color: #fff;
       padding: 5px 14px;
@@ -989,14 +997,22 @@
       overflow: hidden;
     }
 
-    #playbackPianoCanvas {
-      width: 80px;
+    #playbackPianoCanvas,
+    #playbackPianoRightCanvas {
+      width: 68px;
       height: 100%;
       flex-shrink: 0;
       z-index: 5;
-      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
       cursor: pointer;
       touch-action: none;
+    }
+
+    #playbackPianoCanvas {
+      box-shadow: 2px 0 10px rgba(0, 0, 0, 0.4);
+    }
+
+    #playbackPianoRightCanvas {
+      box-shadow: -2px 0 10px rgba(0, 0, 0, 0.4);
     }
 
     #playbackRollCanvas {
@@ -1252,8 +1268,13 @@
         font-size: 0.76rem;
       }
       #pianoCanvas,
-      #playbackPianoCanvas {
-        width: 56px;
+      #pianoRightCanvas,
+      #playbackPianoCanvas,
+      #playbackPianoRightCanvas {
+        width: 44px;
+      }
+      .freeze-banner {
+        right: 56px;
       }
       .vu-meter-box {
         max-width: 120px;
@@ -1599,6 +1620,7 @@
       <div class="canvas-wrapper">
         <canvas id="pianoCanvas"></canvas>
         <canvas id="rollCanvas"></canvas>
+        <canvas id="pianoRightCanvas"></canvas>
         <div class="freeze-banner" id="freezeBanner">已暂停回看</div>
       </div>
     </section>
@@ -1724,6 +1746,7 @@
           <div class="studio-canvas-wrapper">
             <canvas id="playbackPianoCanvas"></canvas>
             <canvas id="playbackRollCanvas"></canvas>
+            <canvas id="playbackPianoRightCanvas"></canvas>
           </div>
         </div>
       </div>
@@ -3943,15 +3966,19 @@
     /* ==========================================================================
        8. 双套 Canvas 渲染引擎 (实时画布 + 回放专属画布)
        ========================================================================== */
-    // 实时画布
+    // 实时画布（双侧琴键）
     const pianoCanvas = document.getElementById('pianoCanvas');
     const pCtx = pianoCanvas.getContext('2d');
+    const pianoRightCanvas = document.getElementById('pianoRightCanvas');
+    const pRightCtx = pianoRightCanvas.getContext('2d');
     const rollCanvas = document.getElementById('rollCanvas');
     const rCtx = rollCanvas.getContext('2d');
 
-    // 回放中心画布
+    // 回放中心画布（双侧琴键）
     const playbackPianoCanvas = document.getElementById('playbackPianoCanvas');
     const pbPCtx = playbackPianoCanvas.getContext('2d');
+    const playbackPianoRightCanvas = document.getElementById('playbackPianoRightCanvas');
+    const pbPRightCtx = playbackPianoRightCanvas.getContext('2d');
     const playbackRollCanvas = document.getElementById('playbackRollCanvas');
     const pbRCtx = playbackRollCanvas.getContext('2d');
 
@@ -3970,7 +3997,7 @@
     let pbStartOffsetY = 0;
 
     function getPianoWidth() {
-      return window.innerWidth <= 640 ? 56 : 80;
+      return window.innerWidth <= 640 ? 44 : 68;
     }
 
     function getVisibleSemitonesForHeight(h) {
@@ -3979,8 +4006,7 @@
       return 32;
     }
 
-    function resizeLiveCanvases() {
-      const container = rollCanvas.parentElement;
+    function syncPairedCanvases(container, leftCanvas, leftCtx, rightCanvas, rightCtx, mainCanvas, mainCtx) {
       if (!container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
@@ -3991,56 +4017,35 @@
 
       const pW = Math.round(pianoW * dpr);
       const pH = Math.round(h * dpr);
-      if (pianoCanvas.width !== pW || pianoCanvas.height !== pH) {
-        pianoCanvas.width = pW;
-        pianoCanvas.height = pH;
-        pianoCanvas.style.width = `${pianoW}px`;
-        pianoCanvas.style.height = `${h}px`;
+      for (const sideCanvas of [leftCanvas, rightCanvas]) {
+        if (sideCanvas && (sideCanvas.width !== pW || sideCanvas.height !== pH)) {
+          sideCanvas.width = pW;
+          sideCanvas.height = pH;
+          sideCanvas.style.width = `${pianoW}px`;
+          sideCanvas.style.height = `${h}px`;
+        }
       }
 
-      const rollWidth = Math.max(0, w - pianoW);
+      const rollWidth = Math.max(0, w - pianoW * 2);
       const rW = Math.round(rollWidth * dpr);
-      if (rollCanvas.width !== rW || rollCanvas.height !== pH) {
-        rollCanvas.width = rW;
-        rollCanvas.height = pH;
-        rollCanvas.style.width = `${rollWidth}px`;
-        rollCanvas.style.height = `${h}px`;
+      if (mainCanvas.width !== rW || mainCanvas.height !== pH) {
+        mainCanvas.width = rW;
+        mainCanvas.height = pH;
+        mainCanvas.style.width = `${rollWidth}px`;
+        mainCanvas.style.height = `${h}px`;
       }
 
-      pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      leftCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (rightCtx) rightCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function resizeLiveCanvases() {
+      syncPairedCanvases(rollCanvas.parentElement, pianoCanvas, pCtx, pianoRightCanvas, pRightCtx, rollCanvas, rCtx);
     }
 
     function resizeStudioCanvases() {
-      const container = playbackRollCanvas.parentElement;
-      if (!container) return;
-      const w = container.clientWidth;
-      const h = container.clientHeight;
-      if (!w || !h) return;
-      const dpr = window.devicePixelRatio || 1;
-      const pianoW = getPianoWidth();
-      visibleSemitones = getVisibleSemitonesForHeight(h);
-
-      const pW = Math.round(pianoW * dpr);
-      const pH = Math.round(h * dpr);
-      if (playbackPianoCanvas.width !== pW || playbackPianoCanvas.height !== pH) {
-        playbackPianoCanvas.width = pW;
-        playbackPianoCanvas.height = pH;
-        playbackPianoCanvas.style.width = `${pianoW}px`;
-        playbackPianoCanvas.style.height = `${h}px`;
-      }
-
-      const rollWidth = Math.max(0, w - pianoW);
-      const rW = Math.round(rollWidth * dpr);
-      if (playbackRollCanvas.width !== rW || playbackRollCanvas.height !== pH) {
-        playbackRollCanvas.width = rW;
-        playbackRollCanvas.height = pH;
-        playbackRollCanvas.style.width = `${rollWidth}px`;
-        playbackRollCanvas.style.height = `${h}px`;
-      }
-
-      pbPCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      pbRCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      syncPairedCanvases(playbackRollCanvas.parentElement, playbackPianoCanvas, pbPCtx, playbackPianoRightCanvas, pbPRightCtx, playbackRollCanvas, pbRCtx);
     }
 
     window.addEventListener('resize', () => {
@@ -4099,10 +4104,12 @@
       return centerMidi - delta;
     }
 
-    // 绘制通用钢琴键
-    function renderPianoKeys(ctx, h, offset, targetMidi, pianoW = getPianoWidth()) {
+    // 绘制通用钢琴键（支持左/右双侧镜像排布）
+    function renderPianoKeys(ctx, h, offset, targetMidi, pianoW = getPianoWidth(), side = 'left') {
+      if (!ctx) return;
       ctx.clearRect(0, 0, pianoW, h);
-      const blackW = Math.round(pianoW * 0.65);
+      const blackW = Math.round(pianoW * 0.62);
+      const isRight = side === 'right';
 
       for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
         const yTop = midiToY(m + 0.5, h, offset);
@@ -4115,10 +4122,20 @@
         const isC = (m % 12 === 0);
 
         if (isBlack) {
+          // 黑键底衬延伸相邻白键质感，再绘制凸起黑键，避免半透明空隙
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(0, yTop, pianoW, actualH);
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+          ctx.beginPath();
+          ctx.moveTo(0, (yTop + yBottom) / 2);
+          ctx.lineTo(pianoW, (yTop + yBottom) / 2);
+          ctx.stroke();
+
+          const bx = isRight ? (pianoW - blackW) : 0;
           ctx.fillStyle = '#1e293b';
-          ctx.fillRect(0, yTop, blackW, actualH);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-          ctx.strokeRect(0, yTop, blackW, actualH);
+          ctx.fillRect(bx, yTop, blackW, actualH);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+          ctx.strokeRect(bx, yTop, blackW, actualH);
         } else {
           ctx.fillStyle = isC ? '#f8fafc' : '#cbd5e1';
           ctx.fillRect(0, yTop, pianoW, actualH);
@@ -4136,20 +4153,92 @@
         const name = NOTE_NAMES[semitone] + octave;
 
         if (!isBlack || actualH > 14) {
-          const compact = pianoW < 64;
-          ctx.font = isC ? `bold ${compact ? 10 : 11}px sans-serif` : `${compact ? 9 : 10}px sans-serif`;
+          const compact = pianoW < 54;
+          ctx.font = isC ? `bold ${compact ? 9.5 : 10.5}px sans-serif` : `${compact ? 8.5 : 9.5}px sans-serif`;
           ctx.fillStyle = isBlack ? '#94a3b8' : (isC ? '#1e1b4b' : '#475569');
-          ctx.textAlign = 'right';
           ctx.textBaseline = 'middle';
-          ctx.fillText(name, isBlack ? blackW - 3 : pianoW - 5, (yTop + yBottom) / 2);
+          if (isRight) {
+            ctx.textAlign = 'left';
+            const labelX = isBlack ? (pianoW - blackW + 3) : 4;
+            ctx.fillText(name, labelX, (yTop + yBottom) / 2);
+          } else {
+            ctx.textAlign = 'right';
+            const labelX = isBlack ? (blackW - 3) : (pianoW - 4);
+            ctx.fillText(name, labelX, (yTop + yBottom) / 2);
+          }
         }
       }
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+      const edgeX = isRight ? 0.5 : (pianoW - 0.5);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(pianoW - 0.5, 0);
-      ctx.lineTo(pianoW - 0.5, h);
+      ctx.moveTo(edgeX, 0);
+      ctx.lineTo(edgeX, h);
       ctx.stroke();
+    }
+
+    // 共用丝滑音高曲线绘制器（轻量 3 点几何平滑 + 中点二阶贝塞尔拟合）
+    function drawSmoothPitchSegments(ctx, segments, lineWidth, h) {
+      const maxSmoothDy = (h / visibleSemitones) * 1.8;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = lineWidth;
+
+      for (const seg of segments) {
+        if (seg.length < 2) continue;
+
+        // 对连续平滑处做轻度 3 点卷积平滑 [0.22, 0.56, 0.22]，消减采样毛刺同时保留真实颤音
+        const ys = new Array(seg.length);
+        for (let i = 0; i < seg.length; i++) {
+          if (i > 0 && i < seg.length - 1 &&
+              Math.abs(seg[i].y - seg[i - 1].y) < maxSmoothDy &&
+              Math.abs(seg[i + 1].y - seg[i].y) < maxSmoothDy) {
+            ys[i] = seg[i - 1].y * 0.22 + seg[i].y * 0.56 + seg[i + 1].y * 0.22;
+          } else {
+            ys[i] = seg[i].y;
+          }
+        }
+
+        if (pitchColorMode === 'uniform') {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.moveTo(seg[0].x, ys[0]);
+          if (seg.length === 2) {
+            ctx.lineTo(seg[1].x, ys[1]);
+          } else {
+            for (let i = 1; i < seg.length - 1; i++) {
+              const mx = (seg[i].x + seg[i + 1].x) * 0.5;
+              const my = (ys[i] + ys[i + 1]) * 0.5;
+              ctx.quadraticCurveTo(seg[i].x, ys[i], mx, my);
+            }
+            const last = seg.length - 1;
+            ctx.lineTo(seg[last].x, ys[last]);
+          }
+          ctx.stroke();
+        } else {
+          // 音准色阶模式同样用中点贝塞尔分段光滑绘制，不再画粗糙直折线与圆珠
+          let prevMidX = seg[0].x;
+          let prevMidY = ys[0];
+          for (let i = 1; i < seg.length; i++) {
+            const isLast = i === seg.length - 1;
+            const endX = isLast ? seg[i].x : (seg[i].x + seg[i + 1].x) * 0.5;
+            const endY = isLast ? ys[i] : (ys[i] + ys[i + 1]) * 0.5;
+            ctx.beginPath();
+            ctx.moveTo(prevMidX, prevMidY);
+            if (isLast) {
+              ctx.lineTo(endX, endY);
+            } else {
+              ctx.quadraticCurveTo(seg[i].x, ys[i], endX, endY);
+            }
+            ctx.strokeStyle = seg[i].color;
+            ctx.stroke();
+            prevMidX = endX;
+            prevMidY = endY;
+          }
+        }
+      }
+      ctx.restore();
     }
 
     function drawPeakGuide(ctx, padL, w, h, offsetY, peakMidi, peakNote, peakCents, peakX = null) {
@@ -4223,50 +4312,40 @@
         rCtx.stroke();
       }
 
-      // 实时音高曲线向左流动
+      // 实时音高曲线向左流动（短时微断点桥接 + 贝塞尔顺滑拟合）
       const rightX = w - 20;
-      rCtx.lineCap = 'round';
-      rCtx.lineJoin = 'round';
-
-      let inSegment = false;
-      let lastX = 0;
-      let lastY = 0;
+      const liveSegments = [];
+      let currSeg = [];
+      let lastT = 0;
       let lastMidi = 0;
+      let hadGap = false;
 
       for (let i = 0; i < pitchHistory.length; i++) {
         const pt = pitchHistory[i];
         const ageSec = (now - pt.time) / 1000;
         const x = rightX - ageSec * SCROLL_SPEED;
-
         if (x < -20) continue;
 
         if (pt.hasPitch) {
           const y = midiToY(pt.exactMidi, h, viewOffsetY);
-          const strokeColor = getPitchColor(pt.cents);
-
-          if (!inSegment || Math.abs(pt.exactMidi - lastMidi) >= 7) {
-            inSegment = true;
-          } else {
-            rCtx.beginPath();
-            rCtx.moveTo(lastX, lastY);
-            rCtx.lineTo(x, y);
-            rCtx.strokeStyle = strokeColor;
-            rCtx.lineWidth = 4;
-            rCtx.stroke();
+          const dt = pt.time - lastT;
+          const dm = Math.abs(pt.exactMidi - lastMidi);
+          const gapTooLong = hadGap ? (dt > 110 || dm >= 2.8) : (dt > 240 || dm >= 6.5);
+          if (currSeg.length > 0 && gapTooLong) {
+            liveSegments.push(currSeg);
+            currSeg = [];
           }
-
-          rCtx.beginPath();
-          rCtx.arc(x, y, 2.5, 0, Math.PI * 2);
-          rCtx.fillStyle = strokeColor;
-          rCtx.fill();
-
-          lastX = x;
-          lastY = y;
+          currSeg.push({ x, y, color: getPitchColor(pt.cents) });
+          lastT = pt.time;
           lastMidi = pt.exactMidi;
+          hadGap = false;
         } else {
-          inSegment = false;
+          hadGap = true;
         }
       }
+      if (currSeg.length > 0) liveSegments.push(currSeg);
+
+      drawSmoothPitchSegments(rCtx, liveSegments, 3.6, h);
 
       // 实时最高音虚线标尺
       if (livePeak) {
@@ -4295,7 +4374,8 @@
       const w = playbackRollCanvas.clientWidth;
       if (!h || !w) return;
 
-      renderPianoKeys(pbPCtx, h, pbViewOffsetY, currentTargetMidi);
+      renderPianoKeys(pbPCtx, h, pbViewOffsetY, currentTargetMidi, getPianoWidth(), 'left');
+      renderPianoKeys(pbPRightCtx, h, pbViewOffsetY, currentTargetMidi, getPianoWidth(), 'right');
 
       pbRCtx.clearRect(0, 0, w, h);
 
@@ -4437,21 +4517,19 @@
         pbRCtx.restore();
       }
 
-      // 二分切片 + 密度自适应降采样渲染 (每帧最多 ~2400 点，确保 60fps 流畅)
+      // 二分切片 + 密度自适应降采样渲染 + 丝滑曲线拟合 (每帧最多 ~2400 点，确保 60fps 流畅)
       const lo = lowerBoundTime(frames, viewStart * 1000);
       const hi = upperBoundTime(frames, viewEnd * 1000);
       const sliceLen = hi - lo;
       const step = sliceLen > 2400 ? Math.ceil(sliceLen / 2400) : 1;
-      const drawDots = step === 1 && pxPerSec >= 14;
+      const lineW = (step === 1 && pxPerSec >= 14) ? 3.2 : 2.5;
+      const maxGapMs = Math.max(120, 320 * step);
 
-      pbRCtx.lineCap = 'round';
-      pbRCtx.lineJoin = 'round';
-
-      let inSegment = false;
-      let lastX = 0;
-      let lastY = 0;
+      const pbSegments = [];
+      let pbCurrSeg = [];
       let lastT = 0;
       let lastMidi = 0;
+      let hadGap = false;
 
       for (let i = lo; i < hi; i += step) {
         const frame = frames[i];
@@ -4460,34 +4538,24 @@
 
         if (frame.hasPitch) {
           const y = midiToY(frame.exactMidi, h, pbViewOffsetY);
-          const strokeColor = getPitchColor(frame.cents);
-
-          if (!inSegment || (frame.t - lastT > 350 * step) || Math.abs(frame.exactMidi - lastMidi) >= 7) {
-            inSegment = true;
-          } else {
-            pbRCtx.beginPath();
-            pbRCtx.moveTo(lastX, lastY);
-            pbRCtx.lineTo(x, y);
-            pbRCtx.strokeStyle = strokeColor;
-            pbRCtx.lineWidth = drawDots ? 3.5 : 2.5;
-            pbRCtx.stroke();
+          const dt = frame.t - lastT;
+          const dm = Math.abs(frame.exactMidi - lastMidi);
+          const gapBreak = hadGap ? (dt > Math.max(115, 160 * step) || dm >= 2.8) : (dt > maxGapMs || dm >= 6.5);
+          if (pbCurrSeg.length > 0 && gapBreak) {
+            pbSegments.push(pbCurrSeg);
+            pbCurrSeg = [];
           }
-
-          if (drawDots) {
-            pbRCtx.beginPath();
-            pbRCtx.arc(x, y, 2.3, 0, Math.PI * 2);
-            pbRCtx.fillStyle = strokeColor;
-            pbRCtx.fill();
-          }
-
-          lastX = x;
-          lastY = y;
+          pbCurrSeg.push({ x, y, color: getPitchColor(frame.cents) });
           lastT = frame.t;
           lastMidi = frame.exactMidi;
+          hadGap = false;
         } else {
-          inSegment = false;
+          hadGap = true;
         }
       }
+      if (pbCurrSeg.length > 0) pbSegments.push(pbCurrSeg);
+
+      drawSmoothPitchSegments(pbRCtx, pbSegments, lineW, h);
 
       // 最高音标记参考线与峰值标注
       if (currentScopeStats && typeof currentScopeStats.peakMidi === 'number') {
@@ -4569,23 +4637,33 @@
           let detectedHz = yinPitch(audioDataBuffer, audioCtx.sampleRate, 0.12, minHz, 1250, prevValidMidi, ktvModeEnabled);
           if (detectedHz > 0) {
             let rawDetails = getNoteDetails(detectedHz, a4Frequency);
-            if (ktvModeEnabled && rawDetails) {
-              // 3 帧中值平滑（相邻帧在 4 半音内）
+            if (rawDetails) {
               recentLiveMidis.push({ t: now, m: rawDetails.exactMidi });
-              if (recentLiveMidis.length > 3) recentLiveMidis.shift();
-              const near = recentLiveMidis.filter(x => (now - x.t) <= 120 && Math.abs(x.m - rawDetails.exactMidi) < 4).map(x => x.m);
-              if (near.length === 3) {
-                near.sort((a, b) => a - b);
-                detectedHz = midiToFreq(near[1], a4Frequency);
-                rawDetails = getNoteDetails(detectedHz, a4Frequency);
+              if (recentLiveMidis.length > 5) recentLiveMidis.shift();
+
+              if (ktvModeEnabled) {
+                // 3 帧中值滤波剔除毛刺
+                const near3 = recentLiveMidis.slice(-3).filter(x => (now - x.t) <= 120 && Math.abs(x.m - rawDetails.exactMidi) < 4).map(x => x.m);
+                if (near3.length === 3) {
+                  near3.sort((a, b) => a - b);
+                  rawDetails = getNoteDetails(midiToFreq(near3[1], a4Frequency), a4Frequency);
+                }
               }
+
+              // 轻量连续时域 EMA 平滑（相近音高 < 2.5 半音且间隔 < 95ms），消除高频锯齿保留抖音
+              if (lastLiveMidi !== null && (now - lastLiveMidiTime) < 95 && Math.abs(rawDetails.exactMidi - lastLiveMidi) < 2.5) {
+                const smoothedMidi = lastLiveMidi * 0.42 + rawDetails.exactMidi * 0.58;
+                rawDetails = getNoteDetails(midiToFreq(smoothedMidi, a4Frequency), a4Frequency);
+              }
+
               lastLiveMidi = rawDetails.exactMidi;
               lastLiveMidiTime = now;
             }
             currentDetails = rawDetails;
             if (!livePeak || rawDetails.exactMidi > livePeak.midi) {
-              // 至少连续 2 帧在相近音域才刷新实时最高音，防止单帧杂音
-              if (recentLiveMidis.length >= 2 || !ktvModeEnabled) {
+              // 需至少连续 ~80ms (5帧近邻稳定发声) 才锁定实时最高音，彻底避免短暂杂音误报
+              const steadyCount = recentLiveMidis.filter(x => (now - x.t) <= 150 && Math.abs(x.m - rawDetails.exactMidi) < 2.5).length;
+              if (steadyCount >= 5) {
                 livePeak = { midi: rawDetails.exactMidi, noteName: rawDetails.noteName, cents: rawDetails.cents };
                 if (livePeakBadge) {
                   livePeakBadge.textContent = `🏔️ 最高: ${livePeak.noteName} (${formatCentsTag(livePeak.cents)})`;
@@ -4642,7 +4720,9 @@
         const h = pianoCanvas.clientHeight;
         const w = rollCanvas.clientWidth;
         if (h && w) {
-          renderPianoKeys(pCtx, h, viewOffsetY, currentTargetMidi);
+          const pw = getPianoWidth();
+          renderPianoKeys(pCtx, h, viewOffsetY, currentTargetMidi, pw, 'left');
+          renderPianoKeys(pRightCtx, h, viewOffsetY, currentTargetMidi, pw, 'right');
           drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now);
         }
       } else if (currentPlaybackRecord && !playbackAudio.paused) {
@@ -4683,6 +4763,9 @@
 
     document.getElementById('clearBtn').addEventListener('click', () => {
       pitchHistory.length = 0;
+      recentLiveMidis.length = 0;
+      lastLiveMidi = null;
+      lastLiveMidiTime = 0;
       livePeak = null;
       if (livePeakBadge) {
         livePeakBadge.textContent = '🏔️ 最高: --';
@@ -4710,22 +4793,30 @@
       playTone(freq, tone, 1.2);
     });
 
-    // 实时琴键点击/触控发声
-    pianoCanvas.addEventListener('pointerdown', (e) => {
-      const rect = pianoCanvas.getBoundingClientRect();
-      const clickY = e.clientY - rect.top;
-      const clickedMidi = Math.round(yToMidi(clickY, pianoCanvas.clientHeight, viewOffsetY));
-      if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
-        currentTargetMidi = clickedMidi;
-        const freq = midiToFreq(clickedMidi, a4Frequency);
-        const tone = document.getElementById('toneType').value;
-        playTone(freq, tone, 1.2);
+    // 通用左右琴键点击/触控发声绑定
+    function bindPianoCanvasClick(canvasEl, getOffsetY, updateTargetLabel) {
+      if (!canvasEl) return;
+      canvasEl.addEventListener('pointerdown', (e) => {
+        const rect = canvasEl.getBoundingClientRect();
+        const clickY = e.clientY - rect.top;
+        const clickedMidi = Math.round(yToMidi(clickY, canvasEl.clientHeight, getOffsetY()));
+        if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
+          currentTargetMidi = clickedMidi;
+          const freq = midiToFreq(clickedMidi, a4Frequency);
+          const tone = document.getElementById('toneType').value;
+          playTone(freq, tone, 1.2);
+          if (updateTargetLabel) {
+            const semitone = ((clickedMidi % 12) + 12) % 12;
+            const octave = Math.floor(clickedMidi / 12) - 1;
+            document.getElementById('targetFreq').textContent = `目标: ${NOTE_NAMES[semitone]}${octave} (${freq.toFixed(1)} Hz)`;
+          }
+        }
+      });
+    }
 
-        const semitone = ((clickedMidi % 12) + 12) % 12;
-        const octave = Math.floor(clickedMidi / 12) - 1;
-        document.getElementById('targetFreq').textContent = `目标: ${NOTE_NAMES[semitone]}${octave} (${freq.toFixed(1)} Hz)`;
-      }
-    });
+    // 实时左右琴键点击/触控发声
+    bindPianoCanvasClick(pianoCanvas, () => viewOffsetY, true);
+    bindPianoCanvasClick(pianoRightCanvas, () => viewOffsetY, true);
 
     // 实时画布拖拽浏览（兼容鼠标与触屏）
     rollCanvas.addEventListener('pointerdown', (e) => {
@@ -4734,18 +4825,9 @@
       startOffsetY = viewOffsetY;
     });
 
-    // 回放中心琴键点击/触控发声
-    playbackPianoCanvas.addEventListener('pointerdown', (e) => {
-      const rect = playbackPianoCanvas.getBoundingClientRect();
-      const clickY = e.clientY - rect.top;
-      const clickedMidi = Math.round(yToMidi(clickY, playbackPianoCanvas.clientHeight, pbViewOffsetY));
-      if (clickedMidi >= MIN_MIDI && clickedMidi <= MAX_MIDI) {
-        currentTargetMidi = clickedMidi;
-        const freq = midiToFreq(clickedMidi, a4Frequency);
-        const tone = document.getElementById('toneType').value;
-        playTone(freq, tone, 1.2);
-      }
-    });
+    // 回放中心左右琴键点击/触控发声
+    bindPianoCanvasClick(playbackPianoCanvas, () => pbViewOffsetY, false);
+    bindPianoCanvasClick(playbackPianoRightCanvas, () => pbViewOffsetY, false);
 
     // 回放中心画布点击快速跳转 (Seek)、垂直音域拖拽、水平时间浏览（兼容鼠标与触屏）
     let pbDragStartX = 0;
