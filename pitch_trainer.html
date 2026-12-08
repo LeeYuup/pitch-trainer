@@ -3984,6 +3984,7 @@
 
     const pitchHistory = [];
     const SCROLL_SPEED = 120;
+    const PB_FOLLOW_ANCHOR = 0.78;
     let viewOffsetY = 0;
     let isDraggingView = false;
     let dragStartY = 0;
@@ -4144,18 +4145,25 @@
         }
 
         if (m === targetMidi) {
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+          ctx.fillStyle = isBlack ? 'rgba(56, 189, 248, 0.42)' : 'rgba(56, 189, 248, 0.38)';
           ctx.fillRect(0, yTop, pianoW, actualH);
+          const accentX = isRight ? 0 : (pianoW - 3);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(accentX, yTop, 3, actualH);
         }
 
         const semitone = ((m % 12) + 12) % 12;
         const octave = Math.floor(m / 12) - 1;
         const name = NOTE_NAMES[semitone] + octave;
 
-        if (!isBlack || actualH > 14) {
+        if (!isBlack || actualH > 14 || m === targetMidi) {
           const compact = pianoW < 54;
-          ctx.font = isC ? `bold ${compact ? 9.5 : 10.5}px sans-serif` : `${compact ? 8.5 : 9.5}px sans-serif`;
-          ctx.fillStyle = isBlack ? '#94a3b8' : (isC ? '#1e1b4b' : '#475569');
+          ctx.font = (isC || m === targetMidi) ? `bold ${compact ? 9.5 : 10.5}px sans-serif` : `${compact ? 8.5 : 9.5}px sans-serif`;
+          if (m === targetMidi) {
+            ctx.fillStyle = isBlack ? '#e0f2fe' : '#0369a1';
+          } else {
+            ctx.fillStyle = isBlack ? '#94a3b8' : (isC ? '#1e1b4b' : '#475569');
+          }
           ctx.textBaseline = 'middle';
           if (isRight) {
             ctx.textAlign = 'left';
@@ -4280,8 +4288,28 @@
       ctx.restore();
     }
 
+    // 共用当前音高行高亮横带（类似 PitchReader Note Label Row Highlight）
+    function drawActiveRowHighlight(ctx, w, h, offsetY, activeMidi) {
+      if (typeof activeMidi !== 'number' || activeMidi < MIN_MIDI || activeMidi > MAX_MIDI) return;
+      const yTop = midiToY(activeMidi + 0.5, h, offsetY);
+      const yBottom = midiToY(activeMidi - 0.5, h, offsetY);
+      const yCenter = midiToY(activeMidi, h, offsetY);
+      if (yBottom < 0 || yTop > h) return;
+
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.fillRect(0, yTop, w, yBottom - yTop);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, yCenter);
+      ctx.lineTo(w, yCenter);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 绘制实时波形
-    function drawLiveRoll(w, h, now) {
+    function drawLiveRoll(w, h, now, activeMidi = currentTargetMidi) {
       rCtx.clearRect(0, 0, w, h);
 
       // 网格
@@ -4311,6 +4339,9 @@
         }
         rCtx.stroke();
       }
+
+      // 实时当前音高整行高亮跟随
+      drawActiveRowHighlight(rCtx, w, h, viewOffsetY, activeMidi);
 
       // 实时音高曲线向左流动（短时微断点桥接 + 贝塞尔顺滑拟合）
       const rightX = w - 20;
@@ -4352,7 +4383,7 @@
         drawPeakGuide(rCtx, 0, w, h, viewOffsetY, livePeak.midi, livePeak.noteName, livePeak.cents, null);
       }
 
-      // 捕获光斑
+      // 捕获光斑与实时音名标签
       if (pitchHistory.length > 0) {
         const latest = pitchHistory[pitchHistory.length - 1];
         if (latest.hasPitch && (now - latest.time < 150)) {
@@ -4364,6 +4395,24 @@
           rCtx.shadowBlur = 12;
           rCtx.fill();
           rCtx.shadowBlur = 0;
+
+          if (typeof activeMidi === 'number' && activeMidi >= MIN_MIDI && activeMidi <= MAX_MIDI) {
+            const semitone = ((activeMidi % 12) + 12) % 12;
+            const octave = Math.floor(activeMidi / 12) - 1;
+            const badge = NOTE_NAMES[semitone] + octave;
+            rCtx.save();
+            rCtx.font = 'bold 11px sans-serif';
+            const bw = rCtx.measureText(badge).width + 10;
+            const bx = Math.max(4, rightX - bw - 10);
+            const by = Math.max(4, Math.min(h - 22, currY - 9));
+            rCtx.fillStyle = 'rgba(14, 165, 233, 0.9)';
+            rCtx.fillRect(bx, by, bw, 18);
+            rCtx.fillStyle = '#ffffff';
+            rCtx.textAlign = 'center';
+            rCtx.textBaseline = 'middle';
+            rCtx.fillText(badge, bx + bw / 2, by + 9);
+            rCtx.restore();
+          }
         }
       }
     }
@@ -4374,8 +4423,34 @@
       const w = playbackRollCanvas.clientWidth;
       if (!h || !w) return;
 
-      renderPianoKeys(pbPCtx, h, pbViewOffsetY, currentTargetMidi, getPianoWidth(), 'left');
-      renderPianoKeys(pbPRightCtx, h, pbViewOffsetY, currentTargetMidi, getPianoWidth(), 'right');
+      let rec = currentPlaybackRecord;
+      let scope = null;
+      let currentPlayTime = playbackAudio.currentTime || 0;
+      let closestFrame = null;
+
+      if (rec) {
+        scope = getActiveScope(rec);
+        // 若在单曲分段模式下播放到达片段末尾，自动暂停在该曲结束处
+        if (scope.segment && !playbackAudio.paused && currentPlayTime >= scope.endSec - 0.04) {
+          playbackAudio.pause();
+          currentPlayTime = scope.endSec;
+          playbackAudio.currentTime = scope.endSec;
+          playbackPlayIcon.textContent = '▶️';
+          playbackPlayText.textContent = '重播';
+          document.getElementById('statusInfo').textContent = `已播放完「${scope.segment.title}」`;
+        }
+        if (Array.isArray(rec.frames)) {
+          const preFrames = getStudioFrames(rec);
+          closestFrame = findClosestFrame(preFrames, currentPlayTime * 1000, 220);
+        }
+      }
+
+      const activeMidi = (closestFrame && closestFrame.hasPitch && typeof closestFrame.nearestMidi === 'number')
+        ? closestFrame.nearestMidi
+        : currentTargetMidi;
+
+      renderPianoKeys(pbPCtx, h, pbViewOffsetY, activeMidi, getPianoWidth(), 'left');
+      renderPianoKeys(pbPRightCtx, h, pbViewOffsetY, activeMidi, getPianoWidth(), 'right');
 
       pbRCtx.clearRect(0, 0, w, h);
 
@@ -4407,26 +4482,15 @@
         pbRCtx.stroke();
       }
 
-      if (!currentPlaybackRecord) {
+      // Note Label 当前音高整行高亮跟随
+      drawActiveRowHighlight(pbRCtx, w, h, pbViewOffsetY, activeMidi);
+
+      if (!rec) {
         pbRCtx.fillStyle = 'rgba(255, 255, 255, 0.3)';
         pbRCtx.font = '14px sans-serif';
         pbRCtx.textAlign = 'center';
         pbRCtx.fillText('请点击左侧录音卡片开始回放', w / 2, h / 2);
         return;
-      }
-
-      const rec = currentPlaybackRecord;
-      const scope = getActiveScope(rec);
-      let currentPlayTime = playbackAudio.currentTime || 0;
-
-      // 若在单曲分段模式下播放到达片段末尾，自动暂停在该曲结束处
-      if (scope.segment && !playbackAudio.paused && currentPlayTime >= scope.endSec - 0.04) {
-        playbackAudio.pause();
-        currentPlayTime = scope.endSec;
-        playbackAudio.currentTime = scope.endSec;
-        playbackPlayIcon.textContent = '▶️';
-        playbackPlayText.textContent = '重播';
-        document.getElementById('statusInfo').textContent = `已播放完「${scope.segment.title}」`;
       }
 
       const clampedPlay = Math.max(scope.startSec, Math.min(scope.endSec, currentPlayTime));
@@ -4453,7 +4517,7 @@
       let viewEnd = scope.endSec;
       if (pbZoomMode !== 'fit') {
         const winSec = Math.min(parseFloat(pbZoomMode) || 15, scopeSpan);
-        const rawStart = clampedPlay - winSec * 0.35 + pbManualScrollOffset;
+        const rawStart = clampedPlay - winSec * PB_FOLLOW_ANCHOR + pbManualScrollOffset;
         viewStart = Math.max(scope.startSec, Math.min(scope.endSec - winSec, rawStart));
         viewEnd = Math.min(scope.endSec, viewStart + winSec);
       }
@@ -4589,9 +4653,6 @@
         pbRCtx.fill();
       }
 
-      // 二分查找当前指针对应帧
-      const closestFrame = findClosestFrame(frames, currentPlayTime * 1000, 220);
-
       if (closestFrame && closestFrame.hasPitch) {
         const color = getPitchColor(closestFrame.cents);
 
@@ -4609,6 +4670,21 @@
           pbRCtx.shadowBlur = 14;
           pbRCtx.fill();
           pbRCtx.shadowBlur = 0;
+
+          // 光标旁随动 Note Label 徽章
+          pbRCtx.save();
+          pbRCtx.font = 'bold 11px sans-serif';
+          const lbl = closestFrame.noteName;
+          const lw = pbRCtx.measureText(lbl).width + 10;
+          const lx = Math.min(w - lw - 6, playheadX + 10);
+          const ly = Math.max(24, Math.min(h - 22, activeY - 9));
+          pbRCtx.fillStyle = 'rgba(14, 165, 233, 0.9)';
+          pbRCtx.fillRect(lx, ly, lw, 18);
+          pbRCtx.fillStyle = '#ffffff';
+          pbRCtx.textAlign = 'center';
+          pbRCtx.textBaseline = 'middle';
+          pbRCtx.fillText(lbl, lx + lw / 2, ly + 9);
+          pbRCtx.restore();
         }
       } else {
         pbMainNote.textContent = '--';
@@ -4721,9 +4797,10 @@
         const w = rollCanvas.clientWidth;
         if (h && w) {
           const pw = getPianoWidth();
-          renderPianoKeys(pCtx, h, viewOffsetY, currentTargetMidi, pw, 'left');
-          renderPianoKeys(pRightCtx, h, viewOffsetY, currentTargetMidi, pw, 'right');
-          drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now);
+          const liveActiveMidi = currentDetails ? currentDetails.nearestMidi : currentTargetMidi;
+          renderPianoKeys(pCtx, h, viewOffsetY, liveActiveMidi, pw, 'left');
+          renderPianoKeys(pRightCtx, h, viewOffsetY, liveActiveMidi, pw, 'right');
+          drawLiveRoll(w, h, isFrozen ? (pitchHistory.length ? pitchHistory[pitchHistory.length - 1].time : now) : now, liveActiveMidi);
         }
       } else if (currentPlaybackRecord && !playbackAudio.paused) {
         // 回放中心仅在播放中按帧刷新指针与实时音高
@@ -4852,7 +4929,7 @@
       pbManualScrollOffset += (delta / 300) * span;
       const currentPlay = playbackAudio.currentTime || 0;
       const winSec = Math.min(parseFloat(pbZoomMode) || 15, Math.max(0.5, scope.endSec - scope.startSec));
-      const base = currentPlay - winSec * 0.35;
+      const base = currentPlay - winSec * PB_FOLLOW_ANCHOR;
       pbManualScrollOffset = Math.max(scope.startSec - base, Math.min(scope.endSec - winSec - base, pbManualScrollOffset));
       drawStudioPlayback();
     }, { passive: false });
@@ -4877,7 +4954,7 @@
           const span = Math.max(0.5, pbViewEndSec - pbViewStartSec);
           const scope = getActiveScope();
           const winSec = Math.min(parseFloat(pbZoomMode) || 15, Math.max(0.5, scope.endSec - scope.startSec));
-          const base = (playbackAudio.currentTime || 0) - winSec * 0.35;
+          const base = (playbackAudio.currentTime || 0) - winSec * PB_FOLLOW_ANCHOR;
           const rawOff = pbStartScrollOffset - (deltaX / usableW) * span;
           pbManualScrollOffset = Math.max(scope.startSec - base, Math.min(scope.endSec - winSec - base, rawOff));
         }
