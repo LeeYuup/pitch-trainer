@@ -27,11 +27,11 @@ services:
         echo "$$PITCH_TRAINER_HTML_GZ_B64" | base64 -d | gunzip > /tmp/www/pitch_trainer.html
         exec python3 /tmp/server.py
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('API_PORT', '8896') + '/api/health', timeout=2)\""]
-      interval: 3s
+      test: ["CMD-SHELL", "exec wget -q -T 2 -O /dev/null http://127.0.0.1:$${API_PORT:-8896}/api/health"]
+      interval: 30s
       timeout: 3s
-      retries: 15
-      start_period: 2s
+      retries: 3
+      start_period: 15s
 
 volumes:
   pitch_trainer_data:

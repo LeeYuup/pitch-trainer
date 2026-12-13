@@ -168,6 +168,7 @@ def get_conn():
 
 class PitchAPIHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 60
 
     def _send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -646,9 +647,14 @@ class PitchAPIHandler(BaseHTTPRequestHandler):
         return
 
 
+class PitchThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 if __name__ == "__main__":
     init_storage()
     threading.Thread(target=_warm_latest_cache, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", API_PORT), PitchAPIHandler)
+    server = PitchThreadingHTTPServer(("127.0.0.1", API_PORT), PitchAPIHandler)
     print(f"Pitch Trainer API listening on 127.0.0.1:{API_PORT}, DB={DB_PATH}", flush=True)
-    server.serve_forever()
+    server.serve_forever(poll_interval=2.0)
